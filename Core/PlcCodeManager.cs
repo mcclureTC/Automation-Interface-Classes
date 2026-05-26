@@ -569,12 +569,19 @@ namespace TcAutomationInterface.PLC
                     continue; // can't access this child — skip to next sibling
                 }
 
+                // Guard against null — the COM enumerator can return null for
+                // a node that exists in the count but whose COM object is not
+                // yet initialised or has been removed since the count was read.
+                if (child == null)
+                    continue;
+
                 string childPath;
                 int itemType;
                 string childName;
 
                 // Read all properties we need in one guarded block.
-                // Any of these can throw RPC_E_SERVERCALL_RETRYLATER on a busy node.
+                // Any of these can throw RPC_E_SERVERCALL_RETRYLATER on a busy node,
+                // or NullReferenceException if the COM object is partially initialised.
                 try
                 {
                     childName = child.Name;
@@ -584,6 +591,10 @@ namespace TcAutomationInterface.PLC
                 catch (System.Runtime.InteropServices.COMException)
                 {
                     continue; // can't read this child's properties — skip it
+                }
+                catch (NullReferenceException)
+                {
+                    continue; // COM object returned null internally — skip it
                 }
 
                 // Skip the References node entirely — its children are library
@@ -608,6 +619,7 @@ namespace TcAutomationInterface.PLC
                 int childCount;
                 try { childCount = child.ChildCount; }
                 catch (System.Runtime.InteropServices.COMException) { continue; }
+                catch (NullReferenceException) { continue; }
 
                 if (childCount > 0)
                 {
