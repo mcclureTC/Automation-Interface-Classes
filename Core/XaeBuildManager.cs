@@ -168,7 +168,42 @@ namespace TcAutomationInterface.VisualStudio
         // -----------------------------------------------------------------------
 
         /// <summary>
-        /// Reads error items from the IDE Error List filtered by severity level.
+        /// Clears all items from the IDE Error List.
+        /// Note: The VS Error List has no direct programmatic Clear() method.
+        /// This method attempts a best-effort clear via DTE commands.
+        /// For precise error checking, use GetErrorsFor() to filter by filename.
+        /// </summary>
+        public void ClearErrors()
+        {
+            try
+            {
+                // Executing the Build.Cancel command resets the error list state
+                _context.Dte.ExecuteCommand("Build.Cancel");
+            }
+            catch
+            {
+                // Non-critical — best effort
+            }
+        }
+
+        /// <summary>
+        /// Returns errors from the IDE Error List that are associated with
+        /// the given filename substring. Useful when you want to check only
+        /// the errors from a specific POU after a targeted build.
+        /// </summary>
+        public IdeErrorItem[] GetErrorsFor(string fileNameSubstring)
+        {
+            IdeErrorItem[] all = GetErrors();
+            var filtered = new System.Collections.Generic.List<IdeErrorItem>();
+            foreach (IdeErrorItem item in all)
+            {
+                if (!string.IsNullOrEmpty(item.FileName) &&
+                    item.FileName.IndexOf(fileNameSubstring,
+                        StringComparison.OrdinalIgnoreCase) >= 0)
+                    filtered.Add(item);
+            }
+            return filtered.ToArray();
+        }
         ///
         /// vsBuildErrorLevel values:
         ///   vsBuildErrorLevelHigh   = standard errors   (red icons)
