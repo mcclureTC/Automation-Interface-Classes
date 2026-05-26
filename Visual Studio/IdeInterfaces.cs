@@ -219,7 +219,12 @@ namespace TcAutomationInterface.VisualStudio
         /// Example: "MyMachine"
         /// Result: C:\Projects\MyMachine\MyMachine.sln
         /// </param>
-        IXaeContext CreateSolution(string solutionDirectory, string solutionName);
+        /// <param name="deleteIfExists">
+        /// If true and a solution already exists at the target path, deletes it
+        /// before creating. If false (default), throws if it already exists.
+        /// </param>
+        IXaeContext CreateSolution(string solutionDirectory, string solutionName,
+            bool deleteIfExists = false);
 
         /// <summary>
         /// Opens an existing .sln file and waits until all TwinCAT projects
@@ -354,6 +359,15 @@ namespace TcAutomationInterface.VisualStudio
 
         /// <summary>Cleans all generated build output in the solution.</summary>
         void CleanSolution();
+
+        /// <summary>Best-effort clear of the IDE Error List.</summary>
+        void ClearErrors();
+
+        /// <summary>
+        /// Returns errors whose FileName contains the given substring.
+        /// Use this to isolate errors from a specific POU after a build.
+        /// </summary>
+        IdeErrorItem[] GetErrorsFor(string fileNameSubstring);
 
         /// <summary>
         /// Returns all compile errors and warnings from the IDE Error List.
