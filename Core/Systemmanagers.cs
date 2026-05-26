@@ -3,8 +3,10 @@
 // =============================================================================
 using System;
 using System.Runtime.InteropServices;
-using TCatSysManagerLib;   // ITcSmTreeItem
+using TCatSysManagerLib;         // ITcSmTreeItem
 using TcAutomationInterface.Core;
+// TwinCAT.Ads — required for IsTwinCATRunning() ADS state check.
+// Add via NuGet: Install-Package TwinCAT.Ads
 
 namespace TcAutomationInterface.SystemControl
 {
@@ -42,11 +44,114 @@ namespace TcAutomationInterface.SystemControl
         }
 
         /// <summary>
-        /// Returns true if TwinCAT is currently running on the target system.
+        /// Returns true if TwinCAT is in Run mode (ADS state 5) on the target system.
+        ///
+        /// BEGINNER NOTE - Why ADS and not IsTwinCATStarted()?
+        /// IsTwinCATStarted() only checks if the TwinCAT service process is running.
+        /// It returns true even when TwinCAT is in Config mode, which means it cannot
+        /// tell you whether the PLC is actually executing.
+        ///
+        /// ADS (Automation Device Specification) is the TwinCAT communication protocol.
+        /// Reading the ADS state via TwinCAT.Ads gives the exact router state:
+        ///   ADSSTATE_RUN    = 5  ← TwinCAT is running, PLC can be started
+        ///   ADSSTATE_CONFIG = 15 ← TwinCAT is in Config mode
+        ///   ADSSTATE_STOP   = 0  ← TwinCAT is stopped
+        ///
+        /// Requires the TwinCAT.Ads NuGet package.
         /// </summary>
         public bool IsTwinCATRunning()
         {
-            return Context.SysManager.IsTwinCATStarted();
+            try
+            {
+                // ADS port 10000 is the TwinCAT system service port.
+                // Reading its state tells us the overall TwinCAT router state.
+                string netId = Context.SysManager.GetTargetNetId();
+
+                using TwinCAT.Ads.AdsClient client = new TwinCAT.Ads.AdsClient();
+
+                // Empty string means local machine — use AmsNetId.Local
+                if (string.IsNullOrEmpty(netId))
+                    client.Connect(TwinCAT.Ads.AmsNetId.Local, 10000);
+                else
+                    client.Connect(new TwinCAT.Ads.AmsNetId(netId), 10000);
+
+                // ReadStateAsync returns ResultReadDeviceState.
+                // Use GetAwaiter().GetResult() to call async from sync context.
+                TwinCAT.Ads.ResultReadDeviceState result =
+                    client.ReadStateAsync(System.Threading.CancellationToken.None)
+                          .GetAwaiter().GetResult();
+
+                if (!result.Succeeded)
+                    return false;
+
+                // AdsState 5 = ADSSTATE_RUN
+                return (int)result.State.AdsState == 5;
+            }
+            catch
+            {
+                // ADS connection failed — TwinCAT not reachable yet
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Waits until TwinCAT is in Run mode (ADS state 5) or a timeout is reached.
+        /// Call this after RestartTwinCAT() to ensure the system is ready before
+        /// issuing PLC Login and Start commands.
+        /// </summary>
+        /// <param name="timeoutSeconds">How long to wait before giving up.</param>
+        /// <returns>True if TwinCAT reached Run mode within the timeout.</returns>
+        /// <summary>
+        /// Waits until TwinCAT is in Run mode (ADS state 5) or a timeout is reached.
+        /// Call this after RestartTwinCAT() to ensure the system is ready before
+        /// issuing PLC Login and Start commands.
+        /// </summary>
+        /// <param name="timeoutSeconds">How long to wait before giving up.</param>
+        /// <returns>True if TwinCAT reached Run mode within the timeout.</returns>
+        public bool WaitForTwinCATRunning(int timeoutSeconds = 30)
+        {
+            DateTime deadline = DateTime.Now.AddSeconds(timeoutSeconds);
+            while (DateTime.Now < deadline)
+            {
+                if (IsTwinCATRunning()) return true;
+                global::System.Threading.Thread.Sleep(1000);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns the current ADS state of the TwinCAT system as an integer.
+        /// Useful for diagnostics when WaitForTwinCATRunning times out.
+        ///
+        /// Common values:
+        ///   0  = Invalid / Stop
+        ///   5  = Run
+        ///   15 = Config
+        ///   16 = Reconfig
+        /// </summary>
+        public int GetTwinCATState()
+        {
+            try
+            {
+                string netId = Context.SysManager.GetTargetNetId();
+
+                using TwinCAT.Ads.AdsClient client = new TwinCAT.Ads.AdsClient();
+
+                if (string.IsNullOrEmpty(netId))
+                    client.Connect(TwinCAT.Ads.AmsNetId.Local, 10000);
+                else
+                    client.Connect(new TwinCAT.Ads.AmsNetId(netId), 10000);
+
+                TwinCAT.Ads.ResultReadDeviceState result =
+                    client.ReadStateAsync(System.Threading.CancellationToken.None)
+                          .GetAwaiter().GetResult();
+
+                return result.Succeeded ? (int)result.State.AdsState : -1;
+            }
+            catch
+            {
+                return -1;
+            }
         }
 
         /// <summary>
@@ -56,39 +161,17 @@ namespace TcAutomationInterface.SystemControl
         /// Every TwinCAT system has a unique 6-part address, e.g. "192.168.1.10.1.1"
         /// The first 4 parts are usually the IP address. The last two are always "1.1".
         /// Use "" or "127.0.0.1.1.1" to target the local system.
-        ///
-        /// You must set this BEFORE ActivateConfiguration() when targeting
-        /// a remote machine.
+        /// You must set this BEFORE ActivateConfiguration() when targeting a remote machine.
         /// </summary>
         public void SetTargetNetId(string netId)
         {
             Context.SysManager.SetTargetNetId(netId);
         }
 
-        /// <summary>
-        /// Returns the AMS NetId of the currently targeted system.
-        /// </summary>
+        /// <summary>Returns the AMS NetId of the currently targeted system.</summary>
         public string GetTargetNetId()
         {
             return Context.SysManager.GetTargetNetId();
-        }
-
-        /// <summary>
-        /// Waits until TwinCAT is running or a timeout is reached.
-        /// Useful after RestartTwinCAT() when you need to wait for the
-        /// system to come online before performing further operations.
-        /// </summary>
-        /// <param name="timeoutSeconds">How long to wait before giving up.</param>
-        /// <returns>True if TwinCAT started within the timeout.</returns>
-        public bool WaitForTwinCATRunning(int timeoutSeconds = 30)
-        {
-            var deadline = DateTime.Now.AddSeconds(timeoutSeconds);
-            while (DateTime.Now < deadline)
-            {
-                if (IsTwinCATRunning()) return true;
-                global::System.Threading.Thread.Sleep(1000); // wait 1 second between checks
-            }
-            return false;
         }
     }
 }
@@ -233,7 +316,7 @@ namespace TcAutomationInterface.SystemControl
         public ITcSmTreeItem AddEtherCatMaster(string name)
         {
             ITcSmTreeItem ioNode = Lookup(TreePath.Io);
-            return ioNode.CreateChild(name, IoSubType.EtherCatMaster, null, null);
+            return ioNode.CreateChild(name, IoSubType.EtherCatMaster, null, (object)null);
         }
 
         /// <summary>
@@ -250,7 +333,7 @@ namespace TcAutomationInterface.SystemControl
         {
             string masterPath = $"{TreePath.Io}^{masterName}";
             ITcSmTreeItem masterNode = Lookup(masterPath);
-            return masterNode.CreateChild(terminalName, IoSubType.EtherCatDevice, "", productRevision);
+            return masterNode.CreateChild(terminalName, IoSubType.EtherCatDevice, "", (object)productRevision);
         }
 
         /// <summary>
