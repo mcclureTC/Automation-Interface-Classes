@@ -1,0 +1,118 @@
+﻿// =============================================================================
+// PlcManager - PLC Node Management
+// =============================================================================
+// Handles adding PLC projects to a TwinCAT configuration and navigating
+// to PLC nodes for further operations.
+// =============================================================================
+
+using System;
+using TCatSysManagerLib;   // ITcSmTreeItem
+using TcAutomationInterface.Core;
+
+namespace TcAutomationInterface.PLC
+{
+    /// <summary>
+    /// Adds and retrieves PLC project nodes within a TwinCAT configuration.
+    ///
+    /// Example usage:
+    ///   var plc = new PlcManager(ctx);
+    ///   plc.AddPlcProject("MyController", PlcTemplate.Standard);
+    /// </summary>
+    public class PlcManager : TcManagerBase, IPlcManager
+    {
+        public PlcManager(TcContext context) : base(context) { }
+
+        /// <summary>
+        /// Adds a new PLC project to the TwinCAT configuration.
+        ///
+        /// The name must comply with IEC 61131-3 identifier rules:
+        ///   - Letters (A-Z, a-z), digits (0-9), and underscores only
+        ///   - Must begin with a letter or underscore
+        ///   - No spaces or special characters
+        ///   - No consecutive underscores (__)
+        ///   - Must not end with an underscore
+        ///   - Must not be a reserved keyword
+        /// </summary>
+        /// <param name="name">
+        /// Name of the new PLC project in the tree.
+        /// Must be a valid IEC 61131-3 identifier.
+        /// </param>
+        /// <param name="templatePath">
+        /// Either a full path to a .plcproj file, or a short template name
+        /// recognised by TwinCAT (e.g. "Standard PLC Template.tsproj").
+        /// Pass null or omit to use the standard Beckhoff template, resolved
+        /// automatically from the highest installed version.
+        /// File existence is only checked when the value contains a directory
+        /// separator, indicating it is meant as a full path.
+        /// </param>
+        /// <returns>The tree item representing the newly created PLC root node.</returns>
+        public ITcSmTreeItem AddPlcProject(
+            string name,
+            string templatePath = null)
+        {
+            Iec61131Identifier.Validate(name, nameof(name));
+
+            // In the IDE path, TwinCAT resolves short template names internally.
+            // Passing a full file path causes "Value cannot be null. Parameter name: stText".
+            // Use the short name by default — only use a full path if the caller
+            // explicitly provides one that contains a directory separator.
+            string resolvedPath = string.IsNullOrWhiteSpace(templatePath)
+                ? PlcTemplate.StandardTemplateName          // "Standard PLC Template"
+                : templatePath;
+
+            bool isFilePath = resolvedPath.Contains(System.IO.Path.DirectorySeparatorChar)
+                           || resolvedPath.Contains(System.IO.Path.AltDirectorySeparatorChar);
+
+            if (isFilePath && !System.IO.File.Exists(resolvedPath))
+                throw new System.IO.FileNotFoundException(
+                    $"PLC template not found: {resolvedPath}");
+
+            ITcSmTreeItem plcContainer = Lookup(TreePath.Plc);
+
+            ITcSmTreeItem plcNode = plcContainer.CreateChild(
+                name,
+                PlcSubType.NewFromTemplate,
+                "",
+                (object)resolvedPath);
+
+            if (plcNode == null)
+                throw new InvalidOperationException(
+                    $"Failed to create PLC project '{name}' from template '{resolvedPath}'.\n" +
+                    $"Last errors: {Context.GetLastErrors()}");
+
+            return plcNode;
+        }
+
+        /// <summary>
+        /// Gets the root tree item for a named PLC project.
+        /// Path format: TIPC^{plcName}
+        /// </summary>
+        public ITcSmTreeItem GetPlcNode(string plcName)
+            => Lookup(PlcPath(plcName));
+
+        /// <summary>
+        /// Gets the nested project node (contains POUs, GVLs, References, etc.)
+        /// Path format: TIPC^{plcName}^{plcName} Project
+        /// </summary>
+        public ITcSmTreeItem GetPlcProjectNode(string plcName)
+            => Lookup(PlcProjectPath(plcName));
+
+        /// <summary>
+        /// Gets the POUs folder of a PLC project.
+        /// </summary>
+        public ITcSmTreeItem GetPousFolder(string plcName)
+            => Lookup(PlcPouPath(plcName));
+
+        /// <summary>
+        /// Gets the References folder of a PLC project.
+        /// </summary>
+        public ITcSmTreeItem GetReferencesFolder(string plcName)
+            => Lookup(PlcReferencesPath(plcName));
+
+        /// <summary>
+        /// Returns true if a PLC project with the given name already exists.
+        /// </summary>
+        public bool PlcExists(string plcName)
+            => TryLookup(PlcPath(plcName)) != null;
+    }
+}
