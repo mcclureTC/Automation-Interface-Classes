@@ -99,19 +99,31 @@ namespace TcAutomationInterface.VisualStudio
         ///   - Saving the .sln to disk
         /// After this returns, ctx.SysManager is ready to use.
         /// </remarks>
-        public IXaeContext CreateSolution(string solutionDirectory, string solutionName)
+        public IXaeContext CreateSolution(string solutionDirectory, string solutionName,
+            bool deleteIfExists = false)
         {
             ValidateNotEmpty(solutionDirectory, nameof(solutionDirectory));
             ValidateNotEmpty(solutionName, nameof(solutionName));
 
-            // Guard: prevent accidentally overwriting an existing solution.
-            string expectedSlnPath = Path.Combine(
-                solutionDirectory, solutionName, $"{solutionName}.sln");
+            string solutionFolder = Path.Combine(solutionDirectory, solutionName);
+            string expectedSlnPath = Path.Combine(solutionFolder, $"{solutionName}.sln");
 
             if (File.Exists(expectedSlnPath))
-                throw new InvalidOperationException(
-                    $"A solution already exists at: {expectedSlnPath}\n" +
-                    $"Delete it first or choose a different name or directory.");
+            {
+                if (!deleteIfExists)
+                    throw new InvalidOperationException(
+                        $"A solution already exists at: {expectedSlnPath}\n" +
+                        $"Pass deleteIfExists: true to overwrite it, or choose a " +
+                        $"different name or directory.");
+
+                // Close the solution if it is currently open in the IDE
+                // before deleting the files — otherwise VS holds file locks.
+                if (_context.Dte.Solution.IsOpen)
+                    ((XaeContext)_context).CloseSolution(saveFirst: false);
+
+                // Delete the entire solution folder and recreate it below.
+                Directory.Delete(solutionFolder, recursive: true);
+            }
 
             // Delegate all COM work to the context.
             ((XaeContext)_context).CreateSolution(solutionDirectory, solutionName);
