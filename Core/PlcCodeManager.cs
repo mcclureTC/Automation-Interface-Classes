@@ -53,6 +53,30 @@ namespace TcAutomationInterface.PLC
             return pousFolder.CreateChild(pouName, PouSubType.Program, "", (object)language);
         }
 
+        /// <summary>
+        /// Adds a PROGRAM that EXTENDS another program.
+        /// vInfo: [0]=language, [1]="Extends", [2]=program name to extend.
+        /// </summary>
+        public ITcSmTreeItem AddProgramExtends(
+            string plcName, string pouName, string extendsType, string language = IecLanguage.ST)
+        {
+            ITcSmTreeItem pousFolder = Lookup(PlcPouPath(plcName));
+            string[] childInfo = { language, "Extends", extendsType };
+            return pousFolder.CreateChild(pouName, PouSubType.Program, "", (object)childInfo);
+        }
+
+        /// <summary>
+        /// Adds a PROGRAM that IMPLEMENTS an interface.
+        /// vInfo: [0]=language, [1]="Implements", [2]=interface name.
+        /// </summary>
+        public ITcSmTreeItem AddProgramImplements(
+            string plcName, string pouName, string implementsInterface, string language = IecLanguage.ST)
+        {
+            ITcSmTreeItem pousFolder = Lookup(PlcPouPath(plcName));
+            string[] childInfo = { language, "Implements", implementsInterface };
+            return pousFolder.CreateChild(pouName, PouSubType.Program, "", (object)childInfo);
+        }
+
         // -----------------------------------------------------------------------
         // Function Blocks
         // -----------------------------------------------------------------------
@@ -89,12 +113,47 @@ namespace TcAutomationInterface.PLC
 
         /// <summary>
         /// Adds a Function Block that IMPLEMENTS an interface.
+        ///
+        /// The FB declaration will contain the IMPLEMENTS keyword referencing
+        /// the interface. However, unlike the TcXaeShell IDE, the automation
+        /// interface does NOT automatically generate stub methods and properties
+        /// for the interface members — they must be added explicitly using
+        /// <see cref="AddMethod"/> and <see cref="AddProperty"/> after creation.
+        ///
+        /// Example workflow:
+        ///   1. AddInterface("MyPlc", "IDrive")
+        ///   2. AddMethodOnInterface("MyPlc", "IDrive", "Enable", "BOOL")
+        ///   3. AddFunctionBlockImplements("MyPlc", "FB_Drive", "IDrive")
+        ///   4. AddMethod("MyPlc", "FB_Drive", "Enable", "BOOL")  // stub — manual
+        ///   5. SetImplementation on the FB method
         /// </summary>
         public ITcSmTreeItem AddFunctionBlockImplements(
             string plcName, string functionBlockName, string implementsInterface, string language = IecLanguage.ST)
         {
             ITcSmTreeItem pousFolder = Lookup(PlcPouPath(plcName));
             string[] childInfo = { language, "Implements", implementsInterface };
+            return pousFolder.CreateChild(functionBlockName, PouSubType.FunctionBlock, "", (object)childInfo);
+        }
+
+        /// <summary>
+        /// Adds a Function Block that both EXTENDS a parent and IMPLEMENTS an interface.
+        ///
+        /// vInfo format (per documentation):
+        ///   [0] = language
+        ///   [1] = "Extends"
+        ///   [2] = name of the FB to extend
+        ///   [3] = "Implements"
+        ///   [4] = name of the interface to implement
+        /// </summary>
+        public ITcSmTreeItem AddFunctionBlockExtendsAndImplements(
+            string plcName,
+            string functionBlockName,
+            string extendsType,
+            string implementsInterface,
+            string language = IecLanguage.ST)
+        {
+            ITcSmTreeItem pousFolder = Lookup(PlcPouPath(plcName));
+            string[] childInfo = { language, "Extends", extendsType, "Implements", implementsInterface };
             return pousFolder.CreateChild(functionBlockName, PouSubType.FunctionBlock, "", (object)childInfo);
         }
 
@@ -149,7 +208,13 @@ namespace TcAutomationInterface.PLC
         {
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
-            return targetFolder.CreateChild(gvlName, PouSubType.Gvl, "", (object)declarationText);
+
+            string initialDecl = string.IsNullOrWhiteSpace(declarationText)
+                ? "VAR_GLOBAL\nEND_VAR"
+                : declarationText;
+
+            return targetFolder.CreateChild(gvlName, PouSubType.Gvl, "",
+                (object)initialDecl);
         }
 
         // -----------------------------------------------------------------------
@@ -191,6 +256,75 @@ namespace TcAutomationInterface.PLC
         // -----------------------------------------------------------------------
         // Methods
         // -----------------------------------------------------------------------
+
+        /// <summary>
+        /// Adds a method declaration to an interface (ItemType 610).
+        ///
+        /// Interface methods define the contract — signature only, no body.
+        /// Any function block that implements the interface must provide a
+        /// matching method body.
+        ///
+        /// IMPORTANT: Unlike the TcXaeShell IDE, the automation interface does
+        /// NOT automatically generate stub methods on function blocks when they
+        /// implement an interface. Stubs must be added manually using AddMethod().
+        ///
+        /// NOTE: vInfo for interface methods (610) does not accept a string array
+        /// like regular methods (609). Pass just the return type as a plain string.
+        /// </summary>
+        public ITcSmTreeItem AddMethodOnInterface(
+            string plcName,
+            string interfaceName,
+            string methodName,
+            string returnType = "",
+            string accessModifier = "PUBLIC",
+            string language = IecLanguage.ST)
+        {
+            // Interfaces are at project root level, not inside the POUs folder.
+            // NOTE: Unlike regular methods (609), interface methods (610) do not
+            // accept a string[] for vInfo. Pass just the return type as a plain
+            // string — the same pattern that works for properties.
+            string fullPath = $"{PlcProjectPath(plcName)}^{interfaceName}";
+            ITcSmTreeItem ifaceNode = Lookup(fullPath);
+
+            return ifaceNode.CreateChild(
+                methodName, PouSubType.MethodOnInterface, "", (object)returnType);
+        }
+
+        /// <summary>
+        /// Adds a property declaration to an interface (ItemType 612).
+        ///
+        /// Interface properties define the contract — GET and SET accessor stubs
+        /// are created on any function block that implements the interface.
+        /// </summary>
+        public ITcSmTreeItem AddPropertyOnInterface(
+            string plcName,
+            string interfaceName,
+            string propertyName,
+            string returnType,
+            string accessModifier = "PUBLIC",
+            string language = IecLanguage.ST)
+        {
+            // Interfaces are at project root level, not inside the POUs folder.
+            string fullPath = $"{PlcProjectPath(plcName)}^{interfaceName}";
+            ITcSmTreeItem ifaceNode = Lookup(fullPath);
+
+            ITcSmTreeItem propNode = ifaceNode.CreateChild(
+                propertyName, PouSubType.PropertyOnInterface, "",
+                (object)returnType);
+
+            if (propNode == null)
+                throw new InvalidOperationException(
+                    $"Failed to create property '{propertyName}' on interface '{interfaceName}'.");
+
+            // Interface property accessors use different ItemTypes than FB property accessors:
+            //   PropertyGetOnInterface = 654  (Retrieve property on Interface)
+            //   PropertySetOnInterface = 655  (Set property on Interface)
+            // No vInfo parameter required — pass null.
+            propNode.CreateChild("Get", PouSubType.PropertyGetOnInterface, "", (object)null);
+            propNode.CreateChild("Set", PouSubType.PropertySetOnInterface, "", (object)null);
+
+            return propNode;
+        }
 
         /// <summary>
         /// Adds a METHOD to a Function Block or Interface.
@@ -306,7 +440,47 @@ namespace TcAutomationInterface.PLC
         {
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
-            return targetFolder.CreateChild(structName, PouSubType.Struct, "", (object)declarationText);
+
+            // When declarationText is empty, TwinCAT may create an Alias (623)
+            // instead of a Struct (606). Providing the TYPE wrapper ensures the
+            // correct node type is created.
+            string initialDecl = string.IsNullOrWhiteSpace(declarationText)
+                ? $"TYPE {structName} :\nSTRUCT\nEND_STRUCT\nEND_TYPE"
+                : declarationText;
+
+            return targetFolder.CreateChild(structName, PouSubType.Struct, "",
+                (object)initialDecl);
+        }
+
+        /// <summary>
+        /// Adds a STRUCT that extends (inherits from) another struct.
+        ///
+        /// The derived struct receives all members of the parent and can
+        /// add its own. This is the struct equivalent of function block
+        /// inheritance.
+        ///
+        /// Example: ST_PumpExtended EXTENDS ST_PumpBase
+        /// </summary>
+        /// <param name="extendsStruct">
+        /// The name of the struct to extend, e.g. "ST_PumpBase".
+        /// </param>
+        public ITcSmTreeItem AddStructExtends(
+            string plcName,
+            string structName,
+            string extendsStruct,
+            string folderPath = "DUTs")
+        {
+            string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
+            ITcSmTreeItem targetFolder = Lookup(fullPath);
+
+            string decl =
+                $"TYPE {structName} EXTENDS {extendsStruct} :\n" +
+                $"STRUCT\n" +
+                $"END_STRUCT\n" +
+                $"END_TYPE";
+
+            return targetFolder.CreateChild(structName, PouSubType.Struct, "",
+                (object)decl);
         }
 
         /// <summary>
@@ -327,7 +501,78 @@ namespace TcAutomationInterface.PLC
         {
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
-            return targetFolder.CreateChild(enumName, PouSubType.Enum, "", (object)declarationText);
+
+            string initialDecl = string.IsNullOrWhiteSpace(declarationText)
+                ? $"TYPE {enumName} :\n(\n    Undefined := 0\n);\nEND_TYPE"
+                : declarationText;
+
+            return targetFolder.CreateChild(enumName, PouSubType.Enum, "",
+                (object)initialDecl);
+        }
+
+        /// <summary>
+        /// Adds an ALIAS data type to a PLC project.
+        ///
+        /// An alias creates a new named type that is identical to an existing type.
+        /// The <paramref name="baseType"/> can be:
+        ///   - A standard data type: INT, WORD, REAL, BOOL, DATE, STRING, etc.
+        ///   - Any structured type defined in the project or referenced libraries:
+        ///     a STRUCT, ENUM, UNION, INTERFACE, or FUNCTION_BLOCK.
+        ///
+        /// Examples:
+        ///   AddAlias("MyPlc", "T_Speed",      "REAL")          — primitive alias
+        ///   AddAlias("MyPlc", "T_PumpConfig",  "ST_PumpConfig") — struct alias
+        ///   AddAlias("MyPlc", "T_Motor",       "FB_Motor")      — FB alias
+        ///
+        /// By default places the alias in the standard DUTs folder.
+        /// </summary>
+        /// <param name="baseType">
+        /// The type this alias refers to. Can be any standard data type
+        /// (e.g. "REAL", "INT", "WORD", "DATE") or any structured type
+        /// (e.g. "ST_PumpConfig", "FB_Motor", "IValve", "E_State").
+        /// </param>
+        public ITcSmTreeItem AddAlias(
+            string plcName,
+            string aliasName,
+            string baseType = "BOOL",
+            string folderPath = "DUTs")
+        {
+            string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
+            ITcSmTreeItem targetFolder = Lookup(fullPath);
+
+            // The declaration defines the alias relationship.
+            // TwinCAT uses the declaration content to determine the DUT type.
+            string decl = $"TYPE {aliasName} : {baseType};\nEND_TYPE";
+
+            return targetFolder.CreateChild(aliasName, PouSubType.Alias, "",
+                (object)decl);
+        }
+
+        /// <summary>
+        /// Adds a UNION data type to a PLC project.
+        ///
+        /// A union allows multiple variables to share the same memory location.
+        /// All members of a union start at the same address — the size of the
+        /// union is the size of its largest member.
+        ///
+        /// By default places the union in the standard DUTs folder.
+        /// Use <paramref name="folderPath"/> to place it in a subfolder.
+        /// </summary>
+        public ITcSmTreeItem AddUnion(
+            string plcName,
+            string unionName,
+            string declarationText = "",
+            string folderPath = "DUTs")
+        {
+            string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
+            ITcSmTreeItem targetFolder = Lookup(fullPath);
+
+            string initialDecl = string.IsNullOrWhiteSpace(declarationText)
+                ? $"TYPE {unionName} :\nUNION\nEND_UNION\nEND_TYPE"
+                : declarationText;
+
+            return targetFolder.CreateChild(unionName, PouSubType.Union, "",
+                (object)initialDecl);
         }
 
         // -----------------------------------------------------------------------
@@ -433,26 +678,72 @@ namespace TcAutomationInterface.PLC
         /// </summary>
         public ITcSmTreeItem AddFolder(string plcName, string parentPath, string folderName)
         {
+            // parentPath is relative to the project root (not the POUs folder).
+            // e.g. "GVLs", "DUTs", "POUs", "POUs^Drives"
             string fullPath = string.IsNullOrEmpty(parentPath)
-                ? PlcPouPath(plcName)
-                : $"{PlcPouPath(plcName)}^{parentPath}";
+                ? PlcProjectPath(plcName)
+                : $"{PlcProjectPath(plcName)}^{parentPath}";
 
             ITcSmTreeItem parent = Lookup(fullPath);
             return parent.CreateChild(folderName, PouSubType.Folder, "", (object)null);
         }
 
         // -----------------------------------------------------------------------
-        // Import from file
+        // Import / Export
         // -----------------------------------------------------------------------
 
         /// <summary>
-        /// Imports an existing POU from a .TcPou, .TcGvl, or .TcDut file.
+        /// Imports an existing POU from a .TcPOU, .TcGVL, or .TcDUT file.
         /// Useful for applying a library of pre-built template files.
         /// </summary>
+        /// <param name="filePath">Full path to the .TcPOU / .TcGVL / .TcDUT file.</param>
         public ITcSmTreeItem ImportPouFile(string plcName, string filePath)
         {
+            if (!System.IO.File.Exists(filePath))
+                throw new System.IO.FileNotFoundException(
+                    $"POU file not found: {filePath}", filePath);
+
             ITcSmTreeItem projectNode = Lookup(PlcProjectPath(plcName));
             return projectNode.CreateChild("", PouSubType.ImportFile, null, (object)filePath);
+        }
+
+        /// <summary>
+        /// Exports a POU to an XML file on disk.
+        /// The output is the same TwinCAT XML format used by .TcPOU, .TcGVL,
+        /// and .TcDUT files — suitable for version control or transferring
+        /// POUs between projects.
+        ///
+        /// The exported file can later be re-imported with <see cref="ImportPouFile"/>.
+        /// </summary>
+        /// <param name="pouName">
+        /// Name of the POU to export (e.g. "FB_Pump", "GVL_Machine", "ST_Config").
+        /// Found by recursive search — throws if not found.
+        /// </param>
+        /// <param name="outputFilePath">
+        /// Full path to the output file, e.g. @"C:\Export\FB_Pump.TcPOU".
+        /// The directory must exist. Any existing file at this path is overwritten.
+        /// </param>
+        public void ExportPouFile(string plcName, string pouName, string outputFilePath)
+        {
+            if (string.IsNullOrWhiteSpace(outputFilePath))
+                throw new ArgumentException(
+                    "Output file path must not be empty.", nameof(outputFilePath));
+
+            string dir = System.IO.Path.GetDirectoryName(outputFilePath);
+            if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
+                throw new System.IO.DirectoryNotFoundException(
+                    $"Output directory does not exist: {dir}");
+
+            PouSearchResult result = GetPouByName(pouName);
+            if (result == null)
+                throw new InvalidOperationException(
+                    $"POU '{pouName}' not found in PLC '{plcName}'.");
+
+            // ProduceXml(recursive: true) captures the POU including all child
+            // items (methods, properties, actions) in the TwinCAT XML format.
+            string xml = result.Item.ProduceXml(true);
+            System.IO.File.WriteAllText(outputFilePath, xml,
+                System.Text.Encoding.UTF8);
         }
 
         // -----------------------------------------------------------------------
@@ -657,6 +948,8 @@ namespace TcAutomationInterface.PLC
                 case PouSubType.PropertyOnInterface:  // 612 — verified
                 case PouSubType.PropertyGet:          // 613 — from documentation (child of Property)
                 case PouSubType.PropertySet:          // 614 — from documentation (child of Property)
+                case PouSubType.PropertyGetOnInterface: // 654 — Retrieve property on Interface
+                case PouSubType.PropertySetOnInterface: // 655 — Set property on Interface
                 case PouSubType.Gvl:                  // 615 — verified
                 case PouSubType.Transition:           // 616 — from documentation
                 case PouSubType.Interface:            // 618 — verified
@@ -769,6 +1062,8 @@ namespace TcAutomationInterface.PLC
             PouSubType.PropertyOnInterface => "Property (Interface)",// 612 verified
             PouSubType.PropertyGet => "Property Get",        // 613 documentation
             PouSubType.PropertySet => "Property Set",        // 614 documentation
+            PouSubType.PropertyGetOnInterface => "Property Get (Interface)", // 654 documentation
+            PouSubType.PropertySetOnInterface => "Property Set (Interface)", // 655 documentation
             PouSubType.Gvl => "GlobalVariableList",  // 615 verified
             PouSubType.Transition => "Transition",          // 616 documentation
             PouSubType.References => "References",          // 617 verified
