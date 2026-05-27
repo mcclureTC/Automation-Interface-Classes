@@ -24,16 +24,131 @@ namespace TcAutomationInterface.PLC
             libManager.AddLibrary(libraryName, version, distributor);
         }
 
+        /// <summary>
+        /// Returns true if a library with the given name is already referenced
+        /// by the PLC project. Checks by iterating the child nodes of the
+        /// References tree item — each added library appears as a child whose
+        /// Name contains the library name.
+        ///
+        /// Use this before <see cref="AddLibrary"/> to avoid the
+        /// ArgumentException TwinCAT throws for duplicate library references.
+        /// </summary>
+        /// <example>
+        /// if (!libraryManager.LibraryExists(plcName, "Tc2_MC2"))
+        ///     libraryManager.AddLibrary(plcName, "Tc2_MC2");
+        /// </example>
+        public bool LibraryExists(string plcName, string libraryName)
+        {
+            ITcSmTreeItem referencesNode = Lookup(PlcReferencesPath(plcName));
+
+            // Each library reference is a child node of the References node.
+            // The Name of each child contains the library name, version, and
+            // distributor — e.g. "Tc2_MC2, * (Beckhoff Automation GmbH)".
+            // We check for a case-insensitive substring match on the library name.
+            for (int i = 1; i <= referencesNode.ChildCount; i++)
+            {
+                try
+                {
+                    ITcSmTreeItem child = referencesNode.Child[i];
+                    if (child != null &&
+                        child.Name.IndexOf(libraryName,
+                            StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+                catch (System.Runtime.InteropServices.COMException)
+                {
+                    // Child not accessible — skip
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Adds a library reference only if it does not already exist.
+        /// Equivalent to checking <see cref="LibraryExists"/> before calling
+        /// <see cref="AddLibrary"/>.
+        /// </summary>
+        public void AddLibraryIfNotExists(
+            string plcName,
+            string libraryName,
+            string version = "*",
+            string distributor = "Beckhoff Automation GmbH")
+        {
+            if (!LibraryExists(plcName, libraryName))
+                AddLibrary(plcName, libraryName, version, distributor);
+        }
+
         public void RemoveLibrary(string plcName, string libraryName)
         {
             ITcPlcLibraryManager libManager = GetLibraryManager(plcName);
             libManager.RemoveReference(libraryName);
         }
 
+        /// <summary>
+        /// Adds a placeholder library reference to the PLC project.
+        ///
+        /// A placeholder is a named slot that can be resolved to a specific
+        /// library version at deployment time, allowing the same project to
+        /// target different library versions in different environments.
+        ///
+        /// IMPORTANT: The <paramref name="placeholderName"/> must match the name
+        /// of a placeholder defined in an installed library repository.
+        /// Passing an arbitrary name that does not exist in any repository will
+        /// throw <see cref="ArgumentException"/>.
+        /// </summary>
         public void AddPlaceholder(string plcName, string placeholderName)
         {
             ITcPlcLibraryManager libManager = GetLibraryManager(plcName);
             libManager.AddPlaceholder(placeholderName);
+        }
+
+        /// <summary>
+        /// Returns the effective (resolved) version of an installed library reference.
+        /// When a library is added with version <c>"*"</c>, TwinCAT resolves it to
+        /// the highest installed version. This method reads the resolved version
+        /// from the <c>&lt;EffectiveVersion&gt;</c> element in the library's XML.
+        /// </summary>
+        /// <returns>
+        /// The effective version string, e.g. <c>"3.3.72.0"</c>.
+        /// Returns null if the library is not found.
+        /// </returns>
+        public string GetLibraryVersion(string plcName, string libraryName)
+        {
+            ITcSmTreeItem referencesNode = Lookup(PlcReferencesPath(plcName));
+
+            for (int i = 1; i <= referencesNode.ChildCount; i++)
+            {
+                try
+                {
+                    ITcSmTreeItem child = referencesNode.Child[i];
+                    if (child == null) continue;
+
+                    if (child.Name.IndexOf(libraryName,
+                            StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+
+                    string xml = child.ProduceXml(false);
+
+                    const string openTag = "<EffectiveVersion>";
+                    const string closeTag = "</EffectiveVersion>";
+                    int start = xml.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
+                    if (start < 0) return null;
+
+                    start += openTag.Length;
+                    int end = xml.IndexOf(closeTag, start,
+                        StringComparison.OrdinalIgnoreCase);
+                    if (end < 0) return null;
+
+                    return xml.Substring(start, end - start).Trim();
+                }
+                catch (System.Runtime.InteropServices.COMException)
+                {
+                    continue;
+                }
+            }
+
+            return null;
         }
 
         public void InstallLibrary(string plcName, string repositoryName, string libraryFilePath)
