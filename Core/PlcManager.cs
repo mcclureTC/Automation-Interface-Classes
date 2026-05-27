@@ -50,22 +50,26 @@ namespace TcAutomationInterface.PLC
             string name,
             string templatePath = null)
         {
+            // Validate the name against IEC 61131-3 rules before touching TwinCAT.
             Iec61131Identifier.Validate(name, nameof(name));
 
-            // In the IDE path, TwinCAT resolves short template names internally.
-            // Passing a full file path causes "Value cannot be null. Parameter name: stText".
-            // Use the short name by default — only use a full path if the caller
-            // explicitly provides one that contains a directory separator.
+            // Resolve the template path. If the caller passed null or omitted it,
+            // use the standard Beckhoff template found on this machine.
+            // PlcTemplate.Standard scans ProgramData at runtime to find the
+            // highest installed version, so it always points to the correct path.
             string resolvedPath = string.IsNullOrWhiteSpace(templatePath)
-                ? PlcTemplate.StandardTemplateName          // "Standard PLC Template"
+                ? PlcTemplate.Standard
                 : templatePath;
 
+            // Only check File.Exists when the value contains a path separator,
+            // meaning it is a full file path rather than a short template name.
             bool isFilePath = resolvedPath.Contains(System.IO.Path.DirectorySeparatorChar)
                            || resolvedPath.Contains(System.IO.Path.AltDirectorySeparatorChar);
 
             if (isFilePath && !System.IO.File.Exists(resolvedPath))
                 throw new System.IO.FileNotFoundException(
-                    $"PLC template not found: {resolvedPath}");
+                    $"PLC template not found: {resolvedPath}\n" +
+                    $"Check that TwinCAT 3.1 is installed at the expected location.");
 
             ITcSmTreeItem plcContainer = Lookup(TreePath.Plc);
 
@@ -114,5 +118,47 @@ namespace TcAutomationInterface.PLC
         /// </summary>
         public bool PlcExists(string plcName)
             => TryLookup(PlcPath(plcName)) != null;
+
+        /// <summary>
+        /// Returns the ADS port number assigned to a PLC project.
+        ///
+        /// TwinCAT automatically assigns port numbers when a PLC project is added:
+        /// the first PLC gets 851, the second gets 852, and so on. These are the
+        /// default values — port numbers can be changed afterwards by reading the
+        /// project XML via <c>ProduceXml()</c>, modifying the <c>&lt;AdsPort&gt;</c>
+        /// element, and writing it back via <c>ConsumeXml()</c>.
+        ///
+        /// The port number is read from the <c>&lt;AdsPort&gt;</c> element inside
+        /// <c>&lt;PlcProjectDef&gt;</c> on the PLC root node's XML.
+        /// </summary>
+        public int GetPlcPort(string plcName)
+        {
+            // The Port element lives on the PLC root node (TIPC^{name}),
+            // not on the project node (TIPC^{name}^{name} Project).
+            ITcSmTreeItem plcNode = GetPlcNode(plcName);
+            string xml = plcNode.ProduceXml(false);
+
+            // The port appears in the XML as <AdsPort>851</AdsPort>
+            const string openTag = "<AdsPort>";
+            const string closeTag = "</AdsPort>";
+            int start = xml.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
+            if (start < 0)
+                throw new InvalidOperationException(
+                    $"Could not find <AdsPort> element in XML for PLC '{plcName}'.\n" +
+                    $"XML: {xml}");
+
+            start += openTag.Length;
+            int end = xml.IndexOf(closeTag, start, StringComparison.OrdinalIgnoreCase);
+            if (end < 0)
+                throw new InvalidOperationException(
+                    $"Malformed XML — no closing </AdsPort> tag for PLC '{plcName}'.");
+
+            string portStr = xml.Substring(start, end - start).Trim();
+            if (!int.TryParse(portStr, out int port))
+                throw new InvalidOperationException(
+                    $"Could not parse port value '{portStr}' for PLC '{plcName}'.");
+
+            return port;
+        }
     }
 }
