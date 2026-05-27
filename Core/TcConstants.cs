@@ -42,31 +42,113 @@ namespace TcAutomationInterface.Core
     ///             This is the field to check when identifying POUs.
     /// ItemSubType = a subcategory within a type. Always 0 for standard POUs.
     ///             Used for things like EtherCAT device variants, not POU kinds.
+    ///
+    /// SOURCE: Beckhoff TwinCAT 3 Automation Interface documentation
+    /// https://infosys.beckhoff.com/content/1033/tc3_automationinterface/242732427.html
     /// </summary>
     public static class PouSubType
     {
-        // All values verified against live TwinCAT XAE data unless noted.
-        public const int Folder = 601;  // verified — container, not a POU
+        // -----------------------------------------------------------------------
+        // Folder
+        // -----------------------------------------------------------------------
+        /// <summary>Container folder. vInfo: null (not required).</summary>
+        public const int Folder = 601;  // verified
+
+        // -----------------------------------------------------------------------
+        // POU types (parent: POUs folder or another POU)
+        // -----------------------------------------------------------------------
+
+        /// <summary>PROGRAM. vInfo[0]=language (opt), [1]=Extends/Implements (opt), [2]=type name (opt), [3]=Implements (opt), [4]=interface name (opt).</summary>
         public const int Program = 602;  // verified
+
+        /// <summary>FUNCTION. vInfo[0]=language, [1]=return type.</summary>
         public const int Function = 603;  // verified
+
+        /// <summary>FUNCTION_BLOCK. vInfo[0]=language (opt), [1]=Extends/Implements (opt), [2]=type name (opt), [3]=Implements (opt), [4]=interface name (opt).</summary>
         public const int FunctionBlock = 604;  // verified
-        public const int Enum = 605;  // verified
-        public const int Struct = 606;  // verified
-        public const int Union = 607;  // verified
-        public const int Action = 608;  // from documentation
+
+        /// <summary>ACTION. vInfo[0]=language (opt), [1]=PLCopen XML code (opt).</summary>
+        public const int Action = 608;  // verified
+
+        /// <summary>METHOD on a POU. vInfo[0]=language (opt), [1]=return type (opt), [2]=access specifier (opt), [3]=PLCopen XML code (opt).</summary>
         public const int Method = 609;  // verified
-        public const int MethodOnInterface = 610;  // verified
+
+        /// <summary>PROPERTY on a POU. vInfo[0]=language, [1]=return type, [2]=access specifier (opt).</summary>
         public const int Property = 611;  // verified
-        public const int PropertyOnInterface = 612;  // verified
-        public const int PropertyGet = 613;  // from documentation (child of Property)
-        public const int PropertySet = 614;  // from documentation (child of Property)
-        public const int Gvl = 615;  // verified
-        public const int Transition = 616;  // from documentation
-        public const int References = 617;  // verified — skip during tree search
-        public const int Interface = 618;  // verified
+
+        /// <summary>GET accessor (child of Property). vInfo[0]=language (opt), [1]=access specifier (opt), [2]=PLCopen XML code (opt).</summary>
+        public const int PropertyGet = 613;  // verified
+
+        /// <summary>SET accessor (child of Property). vInfo[0]=language (opt), [1]=access specifier (opt), [2]=PLCopen XML code (opt).</summary>
+        public const int PropertySet = 614;  // verified
+
+        /// <summary>TRANSITION (used in SFC). vInfo[0]=language (opt), [1]=PLCopen XML code (opt).</summary>
+        public const int Transition = 616;  // verified
+
+        /// <summary>UML class diagram. vInfo: null (not required).</summary>
+        public const int UmlClassDiagram = 631;  // from documentation
+
+        // -----------------------------------------------------------------------
+        // DUT types (parent: DUTs folder)
+        // -----------------------------------------------------------------------
+
+        /// <summary>ENUM. vInfo[0]=declaration text (opt).</summary>
+        public const int Enum = 605;  // verified
+
+        /// <summary>STRUCT. vInfo[0]=declaration text (opt).</summary>
+        public const int Struct = 606;  // verified
+
+        /// <summary>UNION. vInfo[0]=declaration text (opt).</summary>
+        public const int Union = 607;  // verified
+
+        /// <summary>ALIAS. vInfo[0]=declaration text (opt).</summary>
         public const int Alias = 623;  // verified
+
+        // -----------------------------------------------------------------------
+        // GVL types (parent: GVLs folder)
+        // -----------------------------------------------------------------------
+
+        /// <summary>Global Variable List. vInfo[0]=declaration text (opt).</summary>
+        public const int Gvl = 615;  // verified
+
+        /// <summary>Parameter List. vInfo[0]=declaration text (opt).</summary>
         public const int ParameterList = 629;  // verified
-        public const int ImportFile = 58;   // import a .TcPou / .TcGvl / .TcDut file
+
+        // -----------------------------------------------------------------------
+        // Interface types (parent: project root or Interface node)
+        // -----------------------------------------------------------------------
+
+        /// <summary>INTERFACE. vInfo[0]=extend type (opt).</summary>
+        public const int Interface = 618;  // verified
+
+        /// <summary>METHOD on an Interface. vInfo[0]=return type.</summary>
+        public const int MethodOnInterface = 610;  // verified
+
+        /// <summary>PROPERTY on an Interface. vInfo[0]=return type.</summary>
+        public const int PropertyOnInterface = 612;  // verified
+
+        /// <summary>GET accessor on an Interface property (ItemType 654). vInfo: null (not required).</summary>
+        public const int PropertyGetOnInterface = 654;  // verified
+
+        /// <summary>SET accessor on an Interface property (ItemType 655). vInfo: null (not required).</summary>
+        public const int PropertySetOnInterface = 655;  // verified
+
+        // -----------------------------------------------------------------------
+        // Visualization
+        // -----------------------------------------------------------------------
+
+        /// <summary>Visualization object. vInfo: null (not required).</summary>
+        public const int Visualization = 619;  // from documentation
+
+        // -----------------------------------------------------------------------
+        // Special / internal
+        // -----------------------------------------------------------------------
+
+        /// <summary>References node — skip during recursive tree search (throws RPC_E_SERVERCALL_RETRYLATER).</summary>
+        public const int References = 617;  // verified
+
+        /// <summary>Used with CreateChild to import a .TcPOU, .TcGVL, or .TcDUT file.</summary>
+        public const int ImportFile = 58;   // verified
     }
 
     /// <summary>
