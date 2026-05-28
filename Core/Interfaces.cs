@@ -12,8 +12,8 @@
 // =============================================================================
 
 using System;
-using TCatSysManagerLib;            // ITcSysManager18, ITcSmTreeItem
-using TcAutomationInterface.PLC;   // PouSearchResult
+using TCatSysManagerLib;               // ITcSysManager18, ITcSmTreeItem
+using TcAutomationInterface.PLC;       // PouSearchResult, ImplementInterfacesResult
 
 namespace TcAutomationInterface.Core
 {
@@ -76,6 +76,7 @@ namespace TcAutomationInterface.Core
         ITcSmTreeItem AddFunctionBlockExtends(string plcName, string functionBlockName, string extendsType, string language = IecLanguage.ST);
         ITcSmTreeItem AddFunctionBlockImplements(string plcName, string functionBlockName, string implementsInterface, string language = IecLanguage.ST);
         ITcSmTreeItem AddFunctionBlockExtendsAndImplements(string plcName, string functionBlockName, string extendsType, string implementsInterface, string language = IecLanguage.ST);
+        PlcCodeManager.ImplementInterfacesResult ImplementInterfaces(string plcName, string functionBlockName);
         ITcSmTreeItem AddFunction(string plcName, string fnName, string returnType, string language = IecLanguage.ST);
         ITcSmTreeItem AddGvl(string plcName, string gvlName, string declarationText = "", string folderPath = "GVLs");
         ITcSmTreeItem AddInterface(string plcName, string interfaceName);

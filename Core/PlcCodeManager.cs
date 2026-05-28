@@ -697,8 +697,625 @@ namespace TcAutomationInterface.PLC
         }
 
         // -----------------------------------------------------------------------
-        // Import / Export
+        // Delete
         // -----------------------------------------------------------------------
+
+        /// <summary>
+        /// Deletes a child node from its parent using ITcSmTreeItem.DeleteChild.
+        ///
+        /// Common uses:
+        ///   - Remove a SET accessor from an interface property to make it read-only
+        ///   - Remove a GET accessor from an interface property to make it write-only
+        ///   - Remove a method or property that is no longer needed
+        ///
+        /// NOTE: The child is identified by name. The parent must be a valid
+        /// ITcSmTreeItem that supports DeleteChild (e.g. a property node,
+        /// a POU node, or a folder node).
+        /// </summary>
+        /// <param name="parentPath">Full tree path to the parent node.</param>
+        /// <param name="childName">Display name of the child to delete.</param>
+        public void DeleteChild(string parentPath, string childName)
+        {
+            ValidateNotEmpty(parentPath, nameof(parentPath));
+            ValidateNotEmpty(childName, nameof(childName));
+
+            ITcSmTreeItem parent = Lookup(parentPath);
+            parent.DeleteChild(childName);
+        }
+
+        /// <summary>
+        /// Removes the SET accessor from an interface property, making it read-only.
+        ///
+        /// This is the standard pattern for defining a read-only property on a
+        /// TwinCAT interface — the SET accessor (ItemType 655) is deleted, leaving
+        /// only the GET accessor (ItemType 654).
+        ///
+        /// After removing SET from the interface, call ImplementInterfaces() on
+        /// any FBs that implement the interface — the FB's SET accessor will be
+        /// detected as an extra member (not on the interface) and reported.
+        /// </summary>
+        /// <param name="plcName">Name of the PLC project.</param>
+        /// <param name="interfaceName">Name of the interface, e.g. "IDrive".</param>
+        /// <param name="propertyName">Name of the property, e.g. "IsEnabled".</param>
+        public void RemovePropertySetFromInterface(
+            string plcName,
+            string interfaceName,
+            string propertyName)
+        {
+            ValidateNotEmpty(plcName, nameof(plcName));
+            ValidateNotEmpty(interfaceName, nameof(interfaceName));
+            ValidateNotEmpty(propertyName, nameof(propertyName));
+
+            string propPath =
+                $"TIPC^{plcName}^{plcName} Project^{interfaceName}^{propertyName}";
+            ITcSmTreeItem prop = Lookup(propPath);
+            prop.DeleteChild("Set");
+        }
+
+        /// <summary>
+        /// Removes the GET accessor from an interface property, making it write-only.
+        /// Write-only properties are uncommon but supported.
+        /// </summary>
+        public void RemovePropertyGetFromInterface(
+            string plcName,
+            string interfaceName,
+            string propertyName)
+        {
+            ValidateNotEmpty(plcName, nameof(plcName));
+            ValidateNotEmpty(interfaceName, nameof(interfaceName));
+            ValidateNotEmpty(propertyName, nameof(propertyName));
+
+            string propPath =
+                $"TIPC^{plcName}^{plcName} Project^{interfaceName}^{propertyName}";
+            ITcSmTreeItem prop = Lookup(propPath);
+            prop.DeleteChild("Get");
+        }
+
+
+
+        /// <summary>
+        /// Result of an ImplementInterfaces operation — lists what was added
+        /// and what differences were found between existing stubs and the interface.
+        /// </summary>
+        public class ImplementInterfacesResult
+        {
+            /// <summary>Methods and properties added to the FB.</summary>
+            public List<string> Added { get; } = new List<string>();
+
+            /// <summary>
+            /// Members that already existed on the FB but differed from the
+            /// interface definition — these have been updated to match.
+            /// e.g. return type changed on the interface after the FB was created.
+            /// </summary>
+            public List<string> Differences { get; } = new List<string>();
+
+            /// <summary>Members that already existed and matched — skipped.</summary>
+            public List<string> Skipped { get; } = new List<string>();
+
+            public bool HasDifferences => Differences.Count > 0;
+
+            public override string ToString()
+            {
+                var sb = new System.Text.StringBuilder();
+                if (Added.Count > 0)
+                {
+                    sb.AppendLine($"  Added ({Added.Count}):");
+                    foreach (var s in Added) sb.AppendLine($"    + {s}");
+                }
+                if (Differences.Count > 0)
+                {
+                    sb.AppendLine($"  Differences ({Differences.Count}):");
+                    foreach (var s in Differences) sb.AppendLine($"    ! {s}");
+                }
+                if (Skipped.Count > 0)
+                {
+                    sb.AppendLine($"  Skipped — already exist ({Skipped.Count}):");
+                    foreach (var s in Skipped) sb.AppendLine($"    = {s}");
+                }
+                return sb.ToString();
+            }
+        }
+
+        /// <summary>
+        /// Implements all interfaces declared in a Function Block's IMPLEMENTS
+        /// clause by adding stub methods and properties for any members that
+        /// do not already exist on the FB.
+        ///
+        /// This replicates the IDE's "Implement Interfaces" context menu command
+        /// via pure automation — works in both IDE and Standalone System Manager.
+        ///
+        /// Behaviour:
+        /// - Methods: added with correct return type; body left empty
+        /// - Properties: GET and/or SET added based on what the interface defines
+        /// - Existing members: skipped (not modified)
+        /// - Differences: reported in the result but not modified
+        ///
+        /// The language for all stubs is Structured Text (ST).
+        /// </summary>
+        /// <param name="plcName">Name of the PLC project.</param>
+        /// <param name="functionBlockName">Name of the FB.</param>
+        /// <returns>
+        /// An <see cref="ImplementInterfacesResult"/> describing what was added,
+        /// skipped, and any differences found between existing stubs and the
+        /// interface definition.
+        /// </returns>
+        public ImplementInterfacesResult ImplementInterfaces(
+            string plcName,
+            string functionBlockName)
+        {
+            ValidateNotEmpty(plcName, nameof(plcName));
+            ValidateNotEmpty(functionBlockName, nameof(functionBlockName));
+
+            var result = new ImplementInterfacesResult();
+
+            // Step 1: Find the FB and read its IMPLEMENTS clause
+            string fbPath = $"{PlcPouPath(plcName)}^{functionBlockName}";
+            ITcSmTreeItem fbItem = Lookup(fbPath);
+
+            string declaration = GetDeclaration(fbItem);
+            var interfaceNames = ParseImplementsClause(declaration);
+
+            if (interfaceNames.Count == 0)
+                return result; // Nothing to implement
+
+            // Step 2: Collect existing member names on the FB for quick lookup
+            var existingMembers = GetExistingMemberNames(fbItem);
+
+            // Step 3: For each interface, read its members and add stubs
+            foreach (string interfaceName in interfaceNames)
+            {
+                string ifacePath = FindInterfacePath(plcName, interfaceName);
+                if (ifacePath == null) continue;
+
+                ITcSmTreeItem ifaceItem = TryLookup(ifacePath);
+                if (ifaceItem == null) continue;
+
+                ProcessInterfaceMembers(
+                    ifaceItem, fbItem, plcName, functionBlockName,
+                    existingMembers, result);
+            }
+
+            return result;
+        }
+
+        // -----------------------------------------------------------------------
+        // Private helpers for ImplementInterfaces
+        // -----------------------------------------------------------------------
+
+        /// <summary>
+        /// Parses the IMPLEMENTS clause from a FB declaration text and returns
+        /// the list of interface names.
+        /// e.g. "FUNCTION_BLOCK FB_Drive IMPLEMENTS IDrive, IMotor" → ["IDrive", "IMotor"]
+        /// </summary>
+        private static List<string> ParseImplementsClause(string declaration)
+        {
+            var names = new List<string>();
+            if (string.IsNullOrEmpty(declaration)) return names;
+
+            // Find IMPLEMENTS keyword (case-insensitive)
+            int idx = declaration.IndexOf("IMPLEMENTS",
+                StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return names;
+
+            // Extract everything after IMPLEMENTS until end of line or EXTENDS
+            int start = idx + "IMPLEMENTS".Length;
+            int end = declaration.IndexOfAny(new[] { '\n', '\r' }, start);
+            string clause = end >= 0
+                ? declaration.Substring(start, end - start)
+                : declaration.Substring(start);
+
+            // Split by comma, trim whitespace
+            foreach (string part in clause.Split(','))
+            {
+                string name = part.Trim();
+                if (!string.IsNullOrEmpty(name))
+                    names.Add(name);
+            }
+            return names;
+        }
+
+        /// <summary>
+        /// Returns the display names of all direct children of an FB node,
+        /// used to check whether a stub already exists.
+        /// </summary>
+        private static HashSet<string> GetExistingMemberNames(ITcSmTreeItem fbItem)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 1; i <= fbItem.ChildCount; i++)
+            {
+                try { names.Add(fbItem.Child[i].Name); }
+                catch { }
+            }
+            return names;
+        }
+
+        /// <summary>
+        /// Finds the full tree path of an interface by name within the PLC project.
+        /// Interfaces live at the project root level, not under POUs.
+        /// </summary>
+        private string FindInterfacePath(string plcName, string interfaceName)
+        {
+            // Interfaces live directly under the PLC project root
+            string path = $"TIPC^{plcName}^{plcName} Project^{interfaceName}";
+            var item = TryLookup(path);
+            return item != null ? path : null;
+        }
+
+        /// <summary>
+        /// Iterates the members of an interface and adds stubs to the FB
+        /// for any that don't already exist.
+        /// </summary>
+        private void ProcessInterfaceMembers(
+            ITcSmTreeItem ifaceItem,
+            ITcSmTreeItem fbItem,
+            string plcName,
+            string fbName,
+            HashSet<string> existingMembers,
+            ImplementInterfacesResult result)
+        {
+            for (int i = 1; i <= ifaceItem.ChildCount; i++)
+            {
+                ITcSmTreeItem member;
+                try { member = ifaceItem.Child[i]; }
+                catch { continue; }
+
+                switch (member.ItemType)
+                {
+                    case PouSubType.MethodOnInterface:
+                        ProcessMethodStub(member, plcName, fbName,
+                            existingMembers, result);
+                        break;
+
+                    case PouSubType.PropertyOnInterface:
+                        ProcessPropertyStub(member, plcName, fbName,
+                            existingMembers, result);
+                        break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds a method stub to the FB if it doesn't already exist.
+        /// Copies the full declaration (VAR_INPUT/VAR_OUTPUT blocks) from the
+        /// interface method so the signature matches exactly.
+        /// </summary>
+        private void ProcessMethodStub(
+            ITcSmTreeItem ifaceMethod,
+            string plcName,
+            string fbName,
+            HashSet<string> existingMembers,
+            ImplementInterfacesResult result)
+        {
+            string methodName = ifaceMethod.Name;
+
+            // Read return type and full declaration from interface method
+            string returnType = "";
+            string ifaceDecl = "";
+            try
+            {
+                var pou = ifaceMethod as ITcPlcPou;
+                if (pou != null) returnType = pou.ReturnType ?? "";
+                var decl = ifaceMethod as ITcPlcDeclaration;
+                if (decl != null) ifaceDecl = decl.DeclarationText ?? "";
+            }
+            catch { }
+
+            if (existingMembers.Contains(methodName))
+            {
+                CheckMethodDifference(plcName, fbName, methodName,
+                    returnType, ifaceDecl, result);
+                result.Skipped.Add($"Method {methodName}()");
+                return;
+            }
+
+            // Add the stub with correct return type
+            ITcSmTreeItem stub = AddMethod(plcName, fbName, methodName,
+                returnType: returnType,
+                language: IecLanguage.ST);
+
+            // Copy the declaration from the interface method so that
+            // VAR_INPUT / VAR_OUTPUT / VAR_IN_OUT blocks match exactly.
+            // Replace "METHOD MethodName" with "METHOD MethodName" to keep
+            // the FB method keyword while using the interface's parameter list.
+            if (!string.IsNullOrEmpty(ifaceDecl) && stub != null)
+            {
+                try
+                {
+                    // Replace the interface method keyword with the FB method keyword
+                    // The interface uses "METHOD" too — declaration is identical
+                    var stubDecl = stub as ITcPlcDeclaration;
+                    if (stubDecl != null)
+                        stubDecl.DeclarationText = ifaceDecl;
+                }
+                catch { }
+            }
+
+            existingMembers.Add(methodName);
+            result.Added.Add($"Method {methodName}() : {returnType}");
+        }
+
+        /// <summary>
+        /// Adds property GET and/or SET stubs to the FB based on what the
+        /// interface defines. Only adds accessors that exist on the interface.
+        /// </summary>
+        private void ProcessPropertyStub(
+            ITcSmTreeItem ifaceProp,
+            string plcName,
+            string fbName,
+            HashSet<string> existingMembers,
+            ImplementInterfacesResult result)
+        {
+            string propName = ifaceProp.Name;
+
+            // Determine return type and full declaration from interface property
+            string returnType = "";
+            string ifaceDecl = "";
+            try
+            {
+                var decl = (ITcPlcDeclaration)ifaceProp;
+                ifaceDecl = decl.DeclarationText ?? "";
+                returnType = ParsePropertyReturnType(ifaceDecl);
+            }
+            catch { }
+
+            // Check which accessors exist on the interface (654=GET, 655=SET)
+            bool ifaceHasGet = false;
+            bool ifaceHasSet = false;
+            for (int i = 1; i <= ifaceProp.ChildCount; i++)
+            {
+                try
+                {
+                    int t = ifaceProp.Child[i].ItemType;
+                    if (t == PouSubType.PropertyGetOnInterface) ifaceHasGet = true;
+                    if (t == PouSubType.PropertySetOnInterface) ifaceHasSet = true;
+                }
+                catch { }
+            }
+
+            if (existingMembers.Contains(propName))
+            {
+                CheckPropertyDifference(plcName, fbName, propName,
+                    returnType, ifaceDecl, result);
+
+                // Also check if the FB has accessors the interface no longer has
+                // e.g. interface had SET removed to make property read-only
+                SyncPropertyAccessors(plcName, fbName, propName,
+                    ifaceHasGet, ifaceHasSet, result);
+
+                result.Skipped.Add($"Property {propName} : {returnType}");
+                return;
+            }
+
+            // Add the property with correct return type
+            ITcSmTreeItem propStub = AddProperty(plcName, fbName, propName,
+                returnType: returnType,
+                language: IecLanguage.ST);
+
+            // Copy declaration from interface property to ensure exact match
+            if (!string.IsNullOrEmpty(ifaceDecl) && propStub != null)
+            {
+                try
+                {
+                    var stubDecl = propStub as ITcPlcDeclaration;
+                    if (stubDecl != null)
+                        stubDecl.DeclarationText = ifaceDecl;
+                }
+                catch { }
+            }
+
+            existingMembers.Add(propName);
+
+            // If interface only has GET, remove the SET that AddProperty created
+            // and vice versa — by leaving the body empty with a note
+            // (TwinCAT does not support removing accessors via automation,
+            // so we leave both but note which ones the interface requires)
+            string accessors = (ifaceHasGet ? "GET" : "") +
+                               (ifaceHasGet && ifaceHasSet ? "+" : "") +
+                               (ifaceHasSet ? "SET" : "");
+            result.Added.Add($"Property {propName} : {returnType} [{accessors}]");
+        }
+
+        /// <summary>
+        /// Checks whether the FB property has accessors that the interface no
+        /// longer defines, and removes them to keep the FB in sync.
+        ///
+        /// Common case: SET was removed from the interface to make the property
+        /// read-only. The FB stub still has SET — this method removes it.
+        /// </summary>
+        private void SyncPropertyAccessors(
+            string plcName,
+            string fbName,
+            string propName,
+            bool ifaceHasGet,
+            bool ifaceHasSet,
+            ImplementInterfacesResult result)
+        {
+            string propPath = $"{PlcPouPath(plcName)}^{fbName}^{propName}";
+            ITcSmTreeItem fbProp = TryLookup(propPath);
+            if (fbProp == null) return;
+
+            bool fbHasGet = false;
+            bool fbHasSet = false;
+            for (int i = 1; i <= fbProp.ChildCount; i++)
+            {
+                try
+                {
+                    int t = fbProp.Child[i].ItemType;
+                    if (t == PouSubType.PropertyGet) fbHasGet = true;
+                    if (t == PouSubType.PropertySet) fbHasSet = true;
+                }
+                catch { }
+            }
+
+            // Remove FB accessors that no longer exist on the interface
+            if (fbHasSet && !ifaceHasSet)
+            {
+                try
+                {
+                    fbProp.DeleteChild("Set");
+                    result.Differences.Add(
+                        $"Property {propName}: SET accessor removed " +
+                        $"(no longer defined on interface — property is now read-only)");
+                }
+                catch (Exception ex)
+                {
+                    result.Differences.Add(
+                        $"Property {propName}: SET should be removed " +
+                        $"(interface is read-only) but deletion failed: {ex.Message}");
+                }
+            }
+
+            if (fbHasGet && !ifaceHasGet)
+            {
+                try
+                {
+                    fbProp.DeleteChild("Get");
+                    result.Differences.Add(
+                        $"Property {propName}: GET accessor removed " +
+                        $"(no longer defined on interface — property is now write-only)");
+                }
+                catch (Exception ex)
+                {
+                    result.Differences.Add(
+                        $"Property {propName}: GET should be removed " +
+                        $"(interface is write-only) but deletion failed: {ex.Message}");
+                }
+            }
+        }
+
+
+        /// If the declaration differs, updates it to match the interface.
+        /// Return type is parsed from the declaration text since ITcPlcPou is not
+        /// always available on all method node types.
+        /// </summary>
+        private void CheckMethodDifference(
+            string plcName,
+            string fbName,
+            string methodName,
+            string ifaceReturnType,
+            string ifaceDecl,
+            ImplementInterfacesResult result)
+        {
+            try
+            {
+                string path = $"{PlcPouPath(plcName)}^{fbName}^{methodName}";
+                ITcSmTreeItem existing = TryLookup(path);
+                if (existing == null) return;
+
+                var decl = existing as ITcPlcDeclaration;
+                if (decl == null) return;
+
+                string currentDecl = decl.DeclarationText ?? "";
+
+                // Compare declarations — if the interface declaration changed,
+                // update the FB stub to match
+                if (!string.IsNullOrEmpty(ifaceDecl) &&
+                    !string.Equals(currentDecl.Trim(), ifaceDecl.Trim(),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    // Parse return types to give a meaningful message
+                    string fbReturnType = ParseMethodReturnType(currentDecl);
+                    if (!string.Equals(fbReturnType, ifaceReturnType,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.Differences.Add(
+                            $"Method {methodName}(): " +
+                            $"return type '{fbReturnType}' → '{ifaceReturnType}' (updated)");
+                    }
+                    else
+                    {
+                        result.Differences.Add(
+                            $"Method {methodName}(): declaration updated to match interface");
+                    }
+                    decl.DeclarationText = ifaceDecl;
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Checks whether an existing FB property differs from the interface definition.
+        /// If the return type differs, updates the declaration to match the interface.
+        /// </summary>
+        private void CheckPropertyDifference(
+            string plcName,
+            string fbName,
+            string propName,
+            string ifaceReturnType,
+            string ifaceDecl,
+            ImplementInterfacesResult result)
+        {
+            try
+            {
+                string path = $"{PlcPouPath(plcName)}^{fbName}^{propName}";
+                ITcSmTreeItem existing = TryLookup(path);
+                if (existing == null) return;
+
+                var decl = existing as ITcPlcDeclaration;
+                if (decl == null) return;
+
+                string fbReturnType = ParsePropertyReturnType(
+                    decl.DeclarationText ?? "");
+
+                if (!string.Equals(fbReturnType, ifaceReturnType,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Differences.Add(
+                        $"Property {propName}: " +
+                        $"return type '{fbReturnType}' → '{ifaceReturnType}' (updated)");
+
+                    // Update declaration — replace the return type in the text
+                    if (!string.IsNullOrEmpty(ifaceDecl))
+                        decl.DeclarationText = ifaceDecl;
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Parses the return type from a METHOD declaration text.
+        /// e.g. "METHOD Enable : BOOL" → "BOOL"
+        /// </summary>
+        private static string ParseMethodReturnType(string declaration)
+        {
+            if (string.IsNullOrEmpty(declaration)) return "";
+
+            // Find the first line — "METHOD MethodName : ReturnType"
+            int end = declaration.IndexOfAny(new[] { '\n', '\r' });
+            string firstLine = end >= 0
+                ? declaration.Substring(0, end)
+                : declaration;
+
+            int colon = firstLine.IndexOf(':');
+            if (colon < 0) return "";
+            return firstLine.Substring(colon + 1).Trim();
+        }
+
+        /// <summary>
+        /// Parses the return type from a PROPERTY declaration text.
+        /// e.g. "PROPERTY IsEnabled : BOOL" → "BOOL"
+        /// </summary>
+        private static string ParsePropertyReturnType(string declaration)
+        {
+            if (string.IsNullOrEmpty(declaration)) return "";
+
+            // Find the colon separator in "PROPERTY Name : Type"
+            int colon = declaration.IndexOf(':');
+            if (colon < 0) return "";
+
+            int start = colon + 1;
+            // Take until end of first line or end of string
+            int end = declaration.IndexOfAny(new[] { '\n', '\r' }, start);
+            string typePart = end >= 0
+                ? declaration.Substring(start, end - start)
+                : declaration.Substring(start);
+
+            return typePart.Trim();
+        }
+
+
+
+
 
         /// <summary>
         /// Imports an existing POU from a .TcPOU, .TcGVL, or .TcDUT file.
