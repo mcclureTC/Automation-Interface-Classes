@@ -86,6 +86,7 @@ namespace TcAutomationInterface.VisualStudio
         private ITcSysManager18 _sysManager;
         private bool _disposed;
         private bool _isOpen;
+        private bool _ownsShell; // true only when Launch() created the shell
 
         // Polling settings for waiting on async project load
         private readonly TimeSpan _loadTimeout = TimeSpan.FromSeconds(15);
@@ -95,9 +96,10 @@ namespace TcAutomationInterface.VisualStudio
         // Private constructor — force use of factory methods
         // -----------------------------------------------------------------------
 
-        private XaeContext(DTE dte)
+        private XaeContext(DTE dte, bool ownsShell = false)
         {
             _dte = dte ?? throw new ArgumentNullException(nameof(dte));
+            _ownsShell = ownsShell;
 
             // QueryInterface — DTE2 extends DTE and is always supported by
             // TcXaeShell.DTE.17.0. Gives access to ToolWindows and ErrorList.
@@ -134,12 +136,17 @@ namespace TcAutomationInterface.VisualStudio
 
             var dte = (DTE)Activator.CreateInstance(shellType);
             dte.SuppressUI = !showWindow;
-            dte.UserControl = false;
+            // UserControl = true tells the IDE that a user is in control of
+            // its lifetime — it will not automatically exit when our COM
+            // reference is released. The IDE stays open until the user closes
+            // it or Quit() is called explicitly.
+            dte.UserControl = true;
 
             if (showWindow)
                 dte.MainWindow.Visible = true;
 
-            return new XaeContext(dte);
+            // ownsShell: true — we launched this instance, Dispose may close it
+            return new XaeContext(dte, ownsShell: true);
         }
 
         /// <summary>
@@ -154,7 +161,9 @@ namespace TcAutomationInterface.VisualStudio
                     $"Start TcXaeShell first, or use XaeContext.Launch() instead.");
 
             var dte = ActiveObject.GetInstance<DTE>(ProgId);
-            return new XaeContext(dte);
+            // ownsShell: false — we attached to a shell we did not launch,
+            // Dispose should not close it
+            return new XaeContext(dte, ownsShell: false);
         }
 
         /// <summary>
@@ -295,11 +304,23 @@ namespace TcAutomationInterface.VisualStudio
                     $"TwinCAT project template not found: {ProjectTemplatePath}\n" +
                     $"Check that TwinCAT 3.1 is installed at the expected location.");
 
+            // Check whether a solution already exists at the target path.
+            // Without this check, _dte.Solution.Create() throws a cryptic
+            // COMException that crashes the calling application.
+            string solutionFolder = Path.Combine(solutionDirectory, solutionName);
+            string expectedSlnPath = Path.Combine(solutionFolder, $"{solutionName}.sln");
+
+            if (File.Exists(expectedSlnPath))
+                throw new InvalidOperationException(
+                    $"A solution already exists at:\n  {expectedSlnPath}\n" +
+                    $"To overwrite it, use XaeSolutionManager.CreateSolution() with " +
+                    $"deleteIfExists: true, or delete the folder manually before calling " +
+                    $"this method.");
+
             // The solution lives in a subfolder named after the solution.
             // e.g. solutionDirectory = @"C:\Projects"
             //      solutionName      = "MyMachine"
             //      solution folder   = @"C:\Projects\MyMachine"
-            string solutionFolder = Path.Combine(solutionDirectory, solutionName);
             Directory.CreateDirectory(solutionFolder);
 
             // Step 1: Create the empty .sln container.
@@ -361,6 +382,18 @@ namespace TcAutomationInterface.VisualStudio
         public void SaveSolution()
         {
             ThrowIfDisposed();
+
+            // Save the active TwinCAT project first — this flushes the TwinCAT
+            // project tree changes (added PLC projects, I/O devices etc.) to the
+            // .tsproj file on disk. Without this, the .sln is saved but the
+            // TwinCAT project XML is not written and changes are lost.
+            if (_activeProject != null)
+            {
+                try { _activeProject.Save(); }
+                catch { /* non-critical — best effort */ }
+            }
+
+            // Then save the Visual Studio solution file (.sln).
             _dte.Solution.SaveAs(_dte.Solution.FullName);
         }
 
@@ -370,6 +403,11 @@ namespace TcAutomationInterface.VisualStudio
         public void SaveSolutionAs(string solutionPath)
         {
             ThrowIfDisposed();
+            if (_activeProject != null)
+            {
+                try { _activeProject.Save(); }
+                catch { }
+            }
             _dte.Solution.SaveAs(solutionPath);
         }
 
@@ -379,6 +417,11 @@ namespace TcAutomationInterface.VisualStudio
         public void CloseSolution(bool saveFirst = true)
         {
             ThrowIfDisposed();
+            if (saveFirst && _activeProject != null)
+            {
+                try { _activeProject.Save(); }
+                catch { }
+            }
             _dte.Solution.Close(SaveFirst: saveFirst);
             _activeProject = null;
             _sysManager = null;
@@ -400,10 +443,15 @@ namespace TcAutomationInterface.VisualStudio
         public void Quit(bool saveAll = true)
         {
             ThrowIfDisposed();
-
             if (saveAll && _dte.Solution.IsOpen)
+            {
+                if (_activeProject != null)
+                {
+                    try { _activeProject.Save(); }
+                    catch { }
+                }
                 _dte.Solution.SaveAs(_dte.Solution.FullName);
-
+            }
             _dte.Quit();
         }
 
@@ -421,6 +469,11 @@ namespace TcAutomationInterface.VisualStudio
         // -----------------------------------------------------------------------
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// Releases the COM object references held by this context.
+        /// Does NOT close the TcXaeShell IDE — call <see cref="Quit"/> explicitly
+        /// if you want to close the IDE when your automation is complete.
+        /// </remarks>
         public void Dispose()
         {
             if (!_disposed)
@@ -437,8 +490,8 @@ namespace TcAutomationInterface.VisualStudio
                     _activeProject = null;
                 }
 
-                // Release DTE2 before DTE — DTE2 was obtained from DTE via
-                // QueryInterface so it must be released first.
+                // Release DTE2 before DTE — obtained via QueryInterface so
+                // must be released first.
                 if (_dte2 != null)
                 {
                     Marshal.ReleaseComObject(_dte2);
@@ -447,6 +500,10 @@ namespace TcAutomationInterface.VisualStudio
 
                 if (_dte != null)
                 {
+                    // Release our reference to the COM object.
+                    // This does NOT close TcXaeShell — the IDE process keeps
+                    // running as long as the user has it open or another
+                    // reference exists. Call Quit() to close the IDE explicitly.
                     Marshal.ReleaseComObject(_dte);
                     _dte = null;
                 }
@@ -459,6 +516,7 @@ namespace TcAutomationInterface.VisualStudio
         // -----------------------------------------------------------------------
         // Private helpers — async project load polling
         // -----------------------------------------------------------------------
+
 
         /// <summary>
         /// Polls until the project at the given 1-based index appears in the

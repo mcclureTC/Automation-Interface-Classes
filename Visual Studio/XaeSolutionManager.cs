@@ -119,7 +119,11 @@ namespace TcAutomationInterface.VisualStudio
                 // Close the solution if it is currently open in the IDE
                 // before deleting the files — otherwise VS holds file locks.
                 if (_context.Dte.Solution.IsOpen)
+                {
                     ((XaeContext)_context).CloseSolution(saveFirst: false);
+                    // Brief pause to let the IDE settle after closing
+                    System.Threading.Thread.Sleep(1000);
+                }
 
                 // Delete the entire solution folder and recreate it below.
                 Directory.Delete(solutionFolder, recursive: true);

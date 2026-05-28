@@ -53,16 +53,24 @@ namespace TcAutomationInterface.PLC
             // Validate the name against IEC 61131-3 rules before touching TwinCAT.
             Iec61131Identifier.Validate(name, nameof(name));
 
-            // Resolve the template path. If the caller passed null or omitted it,
-            // use the standard Beckhoff template found on this machine.
-            // PlcTemplate.Standard scans ProgramData at runtime to find the
-            // highest installed version, so it always points to the correct path.
+            // Resolve the template name/path.
+            // If the caller passed null or omitted it, use the short template name.
+            //
+            // IMPORTANT: TwinCAT's CreateChild with PlcSubType.NewFromTemplate
+            // expects the SHORT template name (e.g. "Standard PLC Template.plcproj"),
+            // not the full ProgramData path. Passing a full path causes TwinCAT to
+            // throw: "Value cannot be null. Parameter name: stText".
+            //
+            // The short name is resolved internally by TwinCAT from the installed
+            // template repository. PlcTemplate.Standard is used for file-existence
+            // validation only — the short name is what gets passed to CreateChild.
             string resolvedPath = string.IsNullOrWhiteSpace(templatePath)
-                ? PlcTemplate.Standard
+                ? $"{PlcTemplate.StandardTemplateName}.plcproj"
                 : templatePath;
 
-            // Only check File.Exists when the value contains a path separator,
-            // meaning it is a full file path rather than a short template name.
+            // Only check File.Exists when the caller passed a full file path
+            // (contains a path separator). Short template names are not checked
+            // on disk — TwinCAT resolves them internally.
             bool isFilePath = resolvedPath.Contains(System.IO.Path.DirectorySeparatorChar)
                            || resolvedPath.Contains(System.IO.Path.AltDirectorySeparatorChar);
 

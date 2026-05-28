@@ -133,9 +133,26 @@ namespace TcAutomationInterface.Core
         /// <summary>SET accessor on an Interface property (ItemType 655). vInfo: null (not required).</summary>
         public const int PropertySetOnInterface = 655;  // verified
 
-        // -----------------------------------------------------------------------
-        // Visualization
-        // -----------------------------------------------------------------------
+        /// <summary>
+        /// PLC Project node — the .plcproj container inside TIPC.
+        /// Verified: ItemType=56, ItemSubTypeName="Plc Project".
+        /// Path pattern: TIPC^{PlcName}
+        /// Children: 1 (the PLC project root)
+        /// </summary>
+        public const int PlcProject = 56;   // verified — child of TIPC
+
+        /// <summary>
+        /// Tasks container node (TIRT).
+        /// Verified: ItemType=16, Name="Tasks", contains PlcTask children.
+        /// </summary>
+        public const int TasksContainer = 16;   // verified — TIRT node
+
+        /// <summary>
+        /// Task node — child of Tasks container (TIRT).
+        /// Verified: ItemType=1, SubType=1 for PlcTask.
+        /// XML contains TaskDef: Priority, AmsPort, CycleTime, AutoStart, CpuAffinity.
+        /// </summary>
+        public const int Task = 1;    // verified — PlcTask
 
         /// <summary>Visualization object. vInfo: null (not required).</summary>
         public const int Visualization = 619;  // from documentation
@@ -304,22 +321,116 @@ namespace TcAutomationInterface.Core
     /// </summary>
     public static class TreePath
     {
-        /// <summary>PLC container - all PLC projects live here.</summary>
-        public const string Plc = "TIPC";
+        // -----------------------------------------------------------------------
+        // Source: Beckhoff TwinCAT 3 Automation Interface official documentation
+        // These are the official shortcut paths for LookupTreeItem.
+        // -----------------------------------------------------------------------
 
-        /// <summary>I/O devices container.</summary>
-        public const string Io = "TIID";
+        /// <summary>
+        /// PLC Configuration root.
+        /// Official shortcut: "PLC Configuration"
+        /// Verified: ItemType=14, Name="PLC"
+        /// </summary>
+        public const string Plc = "TIPC";  // verified
 
-        /// <summary>Routes / ADS settings.</summary>
-        public const string Routes = "TIRR";
+        /// <summary>
+        /// I/O Configuration root.
+        /// Official shortcut: "I/O Configuration"
+        /// Verified: ItemType=14 (same as TIPC), Name="I/O"
+        /// NOTE: ItemType=14 is shared with PLC Configuration (TIPC).
+        /// </summary>
+        public const string Io = "TIIC";  // verified — ItemType 14
 
-        /// <summary>System node (tasks, real-time settings).</summary>
-        public const string System = "TISM";
+        /// <summary>
+        /// I/O Devices — child of I/O Configuration (TIIC).
+        /// Official shortcut: "I/O Configuration^I/O Devices"
+        /// Verified: ItemType=17, Name="Devices"
+        /// </summary>
+        public const string IoDevices = "TIID";  // verified — ItemType 17
 
-        /// <summary>Motion / NC container.</summary>
-        public const string Motion = "TINC";
+        /// <summary>
+        /// Real-Time Configuration root.
+        /// Official shortcut: "Real-Time Configuration"
+        /// Verified: ItemType=0, Name="SYSTEM"
+        /// Contains: AmsAddress, BootSettings
+        /// Only present after ActivateConfiguration.
+        /// </summary>
+        public const string RealTimeConfig = "TIRC";  // verified — ItemType 0
 
-        /// <summary>Safety container.</summary>
-        public const string Safety = "TISA";
+        /// <summary>Alias for RealTimeConfig — kept for compatibility.</summary>
+        public const string System = "TIRC";
+
+        /// <summary>
+        /// Route Settings — child of Real-Time Configuration (TIRC).
+        /// Official shortcut: "Real-Time Configuration^Route Settings"
+        /// Verified: ItemType=31, Name="Routes"
+        /// Contains: ActualRoutes, StaticRoutes (with TLS certificates)
+        /// </summary>
+        public const string Routes = "TIRR";  // verified — ItemType 31
+
+        /// <summary>
+        /// Additional Tasks — child of Real-Time Configuration (TIRC).
+        /// Official shortcut: "Real-Time Configuration^Additional Tasks"
+        /// Verified: ItemType=16, Name="Tasks", Children=1
+        /// Child: PlcTask (ItemType=1, SubType=1) — contains TaskDef with
+        /// Priority, AmsPort=350, CycleTime=100000, AutoStart, CpuAffinity.
+        /// </summary>
+        public const string Tasks = "TIRT";  // verified — ItemType 16
+
+        /// <summary>
+        /// Real-Time Settings — child of Real-Time Configuration (TIRC).
+        /// Official shortcut: "Real-Time Configuration^Real-Time Settings"
+        /// Verified: ItemType=31, Name="Real-Time"
+        /// Contains: RTimeSetDef — CPU config, load limits, affinity
+        /// </summary>
+        public const string RealTime = "TIRS";  // verified — ItemType 31
+
+        /// <summary>
+        /// NC Configuration root.
+        /// Official shortcut: "NC Configuration"
+        /// Verified: ItemType=19, Name="MOTION"
+        /// </summary>
+        public const string Motion = "TINC";  // verified — ItemType 19
+
+        /// <summary>
+        /// CNC Configuration root.
+        /// Official shortcut: "CNC Configuration"
+        /// Verified: returns same data as TINC (PathName=TINC, Name=MOTION,
+        /// ItemType=19) — TICC appears to be an alias for NC Configuration.
+        /// </summary>
+        public const string Cnc = "TICC";  // verified — alias for TINC
+
+        /// <summary>
+        /// CAM Configuration root.
+        /// Official shortcut: "CAM Configuration"
+        /// Verified: ItemType=200, Name="CAM", PathName="CAM"
+        /// LEGACY: This is a legacy item — no further exploration needed.
+        /// </summary>
+        public const string Cam = "TIAC";  // verified — legacy, ItemType 200
+
+        /// <summary>
+        /// Safety container.
+        /// Node is not returned by LookupTreeItem on a standard project —
+        /// may require safety hardware or software to be configured before
+        /// the node appears. Children will be discoverable once safety
+        /// configuration is added.
+        /// </summary>
+        public const string Safety = "TISA";  // not found on standard project
+
+        /// <summary>
+        /// Vision container.
+        /// Node is not returned by LookupTreeItem on a standard project —
+        /// may require vision hardware or software to be configured before
+        /// the node appears. Children will be discoverable once vision
+        /// configuration is added.
+        /// </summary>
+        public const string Vision = "TIVI";  // not found on standard project
+
+        /// <summary>
+        /// Analytics container.
+        /// Verified: ItemType=100, Name="ANALYTICS"
+        /// Commands section contains dynamic GUIDs — never hardcode them.
+        /// </summary>
+        public const string Analytics = "TIAN";  // verified — ItemType 100
     }
 }

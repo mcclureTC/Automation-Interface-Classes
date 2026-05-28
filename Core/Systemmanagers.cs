@@ -198,6 +198,30 @@ namespace TcAutomationInterface.SystemControl
         public RouteManager(TcContext context) : base(context) { }
 
         /// <summary>
+        /// Returns the raw ProduceXml output from the Routes node.
+        /// Verified XML structure:
+        /// <code>
+        /// &lt;RoutePrj&gt;
+        ///   &lt;Target&gt;local AmsNetId&lt;/Target&gt;
+        ///   &lt;UseRelativeNetIds&gt;false&lt;/UseRelativeNetIds&gt;
+        ///   &lt;ActualRoutes&gt;
+        ///     &lt;Route&gt;&lt;Name&gt;DCC1&lt;/Name&gt;&lt;NetId&gt;192.168.8.101.1.1&lt;/NetId&gt;&lt;/Route&gt;
+        ///   &lt;/ActualRoutes&gt;
+        ///   &lt;StaticRoutes&gt;
+        ///     &lt;Route&gt;&lt;Name&gt;...&lt;/Name&gt;&lt;Address&gt;...&lt;/Address&gt;
+        ///             &lt;NetId&gt;...&lt;/NetId&gt;&lt;Type&gt;TCP_IP&lt;/Type&gt;
+        ///             &lt;Flags&gt;32&lt;/Flags&gt;&lt;Tls ...&gt;[cert]&lt;/Tls&gt;&lt;/Route&gt;
+        ///   &lt;/StaticRoutes&gt;
+        /// &lt;/RoutePrj&gt;
+        /// </code>
+        /// </summary>
+        public string GetRoutesXml()
+        {
+            ITcSmTreeItem routeNode = Lookup(TreePath.Routes);
+            return routeNode.ProduceXml(false);
+        }
+
+        /// <summary>
         /// Adds an ADS route to the configuration by IP address.
         ///
         /// This adds a "project route" - a route stored within the .tsproj file
@@ -363,6 +387,208 @@ namespace TcAutomationInterface.SystemControl
         {
             ITcSmTreeItem deviceNode = Lookup(devicePath);
             return deviceNode.ProduceXml(false);
+        }
+    }
+
+    // =========================================================================
+    // BootSettings model
+    // =========================================================================
+
+    /// <summary>
+    /// Represents the TwinCAT Boot settings readable and writable via
+    /// ProduceXml / ConsumeXml on the System node.
+    ///
+    /// From official documentation, the XML structure is:
+    /// <code>
+    /// &lt;TreeItem&gt;
+    ///   &lt;System&gt;
+    ///     &lt;BootSettings&gt;
+    ///       &lt;AutoRun&gt;true&lt;/AutoRun&gt;
+    ///       &lt;AutoLogon&gt;true&lt;/AutoLogon&gt;
+    ///       &lt;LogonUserName&gt;UserName&lt;/LogonUserName&gt;
+    ///       &lt;LogonPassword&gt;Password&lt;/LogonPassword&gt;
+    ///       &lt;BootFileEncryptionType&gt;None&lt;/BootFileEncryptionType&gt;
+    ///     &lt;/BootSettings&gt;
+    ///   &lt;/System&gt;
+    /// &lt;/TreeItem&gt;
+    /// </code>
+    /// </summary>
+    public class BootSettings
+    {
+        /// <summary>
+        /// Whether TwinCAT starts automatically when the system boots.
+        /// </summary>
+        public bool AutoRun { get; set; }
+
+        /// <summary>
+        /// Whether the system logs on automatically on boot.
+        /// </summary>
+        public bool AutoLogon { get; set; }
+
+        /// <summary>
+        /// Username used for automatic logon.
+        /// Only relevant when AutoLogon is true.
+        /// </summary>
+        public string LogonUserName { get; set; } = "";
+
+        /// <summary>
+        /// Password used for automatic logon.
+        /// Only relevant when AutoLogon is true.
+        /// </summary>
+        public string LogonPassword { get; set; } = "";
+
+        /// <summary>
+        /// Boot file encryption type.
+        /// Known values from documentation: "None"
+        /// </summary>
+        public string BootFileEncryptionType { get; set; } = "None";
+
+        public override string ToString() =>
+            $"AutoRun={AutoRun}, AutoLogon={AutoLogon}, " +
+            $"User={LogonUserName}, Encryption={BootFileEncryptionType}";
+    }
+
+    // =========================================================================
+    // BootSettingsManager
+    // =========================================================================
+
+    /// <summary>
+    /// Reads and writes TwinCAT Boot settings via the System node (TIRC)
+    /// using ProduceXml / ConsumeXml.
+    ///
+    /// Verified: System node path is "TIRC" (Name="SYSTEM", ItemType=0).
+    /// The node is only present after ActivateConfiguration has been called.
+    ///
+    /// ProduceXml returns AmsAddress and BootSettings structure.
+    /// ConsumeXml on the same node applies changes.
+    /// </summary>
+    public class BootSettingsManager : TcManagerBase
+    {
+        public BootSettingsManager(TcContext context) : base(context) { }
+
+        /// <summary>
+        /// Returns the System node path if reachable, null if not present.
+        /// Verified path is "TIRC" (Name="SYSTEM", ItemType=0).
+        /// Only present after ActivateConfiguration has been called.
+        /// </summary>
+        public string FindSystemNodePath()
+        {
+            // TIRC is the verified path — fallback to name-based "SYSTEM" lookup
+            string[] candidates = { "TIRC", "SYSTEM" };
+            foreach (var candidate in candidates)
+            {
+                var node = TryLookup(candidate);
+                if (node != null) return candidate;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Checks whether the System node is reachable at the expected path.
+        /// Returns true if found, false if not present.
+        /// </summary>
+        public bool VerifySystemNodePath()
+        {
+            return FindSystemNodePath() != null;
+        }
+
+        /// <summary>
+        /// Reads the current Boot settings from the System node.
+        /// Returns null if the System node is not present.
+        /// </summary>
+        public BootSettings GetBootSettings()
+        {
+            var node = TryLookup(TreePath.System);
+            if (node == null) return null;
+
+            string xml = node.ProduceXml(false);
+            return ParseBootSettings(xml);
+        }
+
+        /// <summary>
+        /// Writes Boot settings to the System node via ConsumeXml.
+        /// </summary>
+        public void SetBootSettings(BootSettings settings)
+        {
+            if (settings == null) throw new ArgumentNullException(nameof(settings));
+
+            ITcSmTreeItem node = Lookup(TreePath.System);
+
+            string xml =
+                "<TreeItem>" +
+                "<System>" +
+                "<BootSettings>" +
+                $"<AutoRun>{settings.AutoRun.ToString().ToLower()}</AutoRun>" +
+                $"<AutoLogon>{settings.AutoLogon.ToString().ToLower()}</AutoLogon>" +
+                $"<LogonUserName>{SecurityEncode(settings.LogonUserName)}</LogonUserName>" +
+                $"<LogonPassword>{SecurityEncode(settings.LogonPassword)}</LogonPassword>" +
+                $"<BootFileEncryptionType>{settings.BootFileEncryptionType}</BootFileEncryptionType>" +
+                "</BootSettings>" +
+                "</System>" +
+                "</TreeItem>";
+
+            node.ConsumeXml(xml);
+        }
+
+        /// <summary>
+        /// Returns the raw ProduceXml output from the System node.
+        /// Useful for discovering additional settings not yet modelled.
+        /// </summary>
+        public string GetSystemXml()
+        {
+            ITcSmTreeItem node = Lookup(TreePath.System);
+            return node.ProduceXml(false);
+        }
+
+        // -----------------------------------------------------------------------
+        // Private helpers
+        // -----------------------------------------------------------------------
+
+        private static BootSettings ParseBootSettings(string xml)
+        {
+            if (string.IsNullOrEmpty(xml)) return null;
+
+            var settings = new BootSettings();
+
+            settings.AutoRun = ParseBool(xml, "AutoRun");
+            settings.AutoLogon = ParseBool(xml, "AutoLogon");
+            settings.LogonUserName = ParseString(xml, "LogonUserName");
+            settings.LogonPassword = ParseString(xml, "LogonPassword");
+            settings.BootFileEncryptionType = ParseString(xml, "BootFileEncryptionType");
+
+            return settings;
+        }
+
+        private static bool ParseBool(string xml, string element)
+        {
+            string val = ParseString(xml, element);
+            return string.Equals(val, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string ParseString(string xml, string element)
+        {
+            string open = $"<{element}>";
+            string close = $"</{element}>";
+            int start = xml.IndexOf(open, StringComparison.OrdinalIgnoreCase);
+            if (start < 0) return "";
+            start += open.Length;
+            int end = xml.IndexOf(close, start, StringComparison.OrdinalIgnoreCase);
+            if (end < 0) return "";
+            return xml.Substring(start, end - start);
+        }
+
+        /// <summary>
+        /// Encodes characters that are invalid in XML element content.
+        /// </summary>
+        private static string SecurityEncode(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            return value
+                .Replace("&", "&amp;")
+                .Replace("<", "&lt;")
+                .Replace(">", "&gt;")
+                .Replace("\"", "&quot;")
+                .Replace("'", "&apos;");
         }
     }
 }

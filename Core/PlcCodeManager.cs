@@ -206,6 +206,7 @@ namespace TcAutomationInterface.PLC
             string declarationText = "",
             string folderPath = "GVLs")
         {
+            Iec61131Identifier.Validate(gvlName, nameof(gvlName));
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
 
@@ -238,8 +239,8 @@ namespace TcAutomationInterface.PLC
         /// </summary>
         public ITcSmTreeItem AddInterface(string plcName, string interfaceName)
         {
+            Iec61131Identifier.Validate(interfaceName, nameof(interfaceName));
             ITcSmTreeItem projectNode = Lookup(PlcProjectPath(plcName));
-            // vInfo = null means no extension of another interface
             return projectNode.CreateChild(interfaceName, PouSubType.Interface, "", (object)null);
         }
 
@@ -249,6 +250,7 @@ namespace TcAutomationInterface.PLC
         public ITcSmTreeItem AddInterfaceExtends(
             string plcName, string interfaceName, string extendsInterface)
         {
+            Iec61131Identifier.Validate(interfaceName, nameof(interfaceName));
             ITcSmTreeItem projectNode = Lookup(PlcProjectPath(plcName));
             return projectNode.CreateChild(interfaceName, PouSubType.Interface, "", (object)extendsInterface);
         }
@@ -412,6 +414,7 @@ namespace TcAutomationInterface.PLC
         public ITcSmTreeItem AddAction(
             string plcName, string pouPath, string actionName, string language = IecLanguage.ST)
         {
+            Iec61131Identifier.Validate(actionName, nameof(actionName));
             string fullPath = $"{PlcPouPath(plcName)}^{pouPath}";
             ITcSmTreeItem pouNode = Lookup(fullPath);
             return pouNode.CreateChild(actionName, PouSubType.Action, "", (object)language);
@@ -438,6 +441,7 @@ namespace TcAutomationInterface.PLC
             string declarationText = "",
             string folderPath = "DUTs")
         {
+            Iec61131Identifier.Validate(structName, nameof(structName));
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
 
@@ -470,6 +474,7 @@ namespace TcAutomationInterface.PLC
             string extendsStruct,
             string folderPath = "DUTs")
         {
+            Iec61131Identifier.Validate(structName, nameof(structName));
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
 
@@ -499,6 +504,7 @@ namespace TcAutomationInterface.PLC
             string declarationText = "",
             string folderPath = "DUTs")
         {
+            Iec61131Identifier.Validate(enumName, nameof(enumName));
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
 
@@ -537,6 +543,7 @@ namespace TcAutomationInterface.PLC
             string baseType = "BOOL",
             string folderPath = "DUTs")
         {
+            Iec61131Identifier.Validate(aliasName, nameof(aliasName));
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
 
@@ -564,6 +571,7 @@ namespace TcAutomationInterface.PLC
             string declarationText = "",
             string folderPath = "DUTs")
         {
+            Iec61131Identifier.Validate(unionName, nameof(unionName));
             string fullPath = $"{PlcProjectPath(plcName)}^{folderPath}";
             ITcSmTreeItem targetFolder = Lookup(fullPath);
 

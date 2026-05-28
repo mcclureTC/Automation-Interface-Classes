@@ -114,5 +114,16 @@ namespace TcAutomationInterface.Core
         /// </summary>
         protected static string PlcDutPath(string plcName)
             => $"TIPC^{plcName}^{plcName} Project^DUTs";
+
+        /// <summary>
+        /// Throws <see cref="ArgumentException"/> if the value is null, empty,
+        /// or whitespace. Used to guard public method parameters.
+        /// </summary>
+        protected static void ValidateNotEmpty(string value, string paramName)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                throw new ArgumentException(
+                    $"'{paramName}' cannot be null or empty.", paramName);
+        }
     }
 }

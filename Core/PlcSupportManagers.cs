@@ -345,15 +345,21 @@ namespace TcAutomationInterface.PLC
         /// Logs into the PLC runtime, loading the PLC code into the target
         /// ADS port (851 by default).
         /// Must be called before Start, Stop, ResetCold, and ResetOrigin.
+        ///
+        /// PREREQUISITE: TwinCAT must be in Run mode (ADS state 5) before Login.
+        /// Call SystemManager.WaitForTwinCATRunning() after ActivateConfiguration
+        /// and RestartTwinCAT to ensure the system is ready.
         /// </summary>
         public void Login(string plcName)
         {
+            ValidateNotEmpty(plcName, nameof(plcName));
             ApplyCommand(plcName, PlcOnlineCommands.Login);
         }
 
         /// <summary>Logs out of the PLC runtime.</summary>
         public void Logout(string plcName)
         {
+            ValidateNotEmpty(plcName, nameof(plcName));
             ApplyCommand(plcName, PlcOnlineCommands.Logout);
         }
 
@@ -364,6 +370,7 @@ namespace TcAutomationInterface.PLC
         /// </summary>
         public void StartPlc(string plcName)
         {
+            ValidateNotEmpty(plcName, nameof(plcName));
             ApplyCommand(plcName, PlcOnlineCommands.Start);
         }
 
@@ -373,6 +380,7 @@ namespace TcAutomationInterface.PLC
         /// </summary>
         public void StopPlc(string plcName)
         {
+            ValidateNotEmpty(plcName, nameof(plcName));
             ApplyCommand(plcName, PlcOnlineCommands.Stop);
         }
 
@@ -384,6 +392,7 @@ namespace TcAutomationInterface.PLC
         /// </summary>
         public void ResetCold(string plcName)
         {
+            ValidateNotEmpty(plcName, nameof(plcName));
             ApplyCommand(plcName, PlcOnlineCommands.ResetCold);
         }
 
@@ -395,6 +404,7 @@ namespace TcAutomationInterface.PLC
         /// </summary>
         public void ResetOrigin(string plcName)
         {
+            ValidateNotEmpty(plcName, nameof(plcName));
             ApplyCommand(plcName, PlcOnlineCommands.ResetOrigin);
         }
 

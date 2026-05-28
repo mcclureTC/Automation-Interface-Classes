@@ -77,6 +77,13 @@ namespace TcAutomationInterface.VisualStudio
         // -----------------------------------------------------------------------
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// IMPORTANT — Instance state: <c>LastBuildSucceeded</c> reflects the result
+        /// of the most recent <see cref="BuildProject"/> call on <em>this specific instance</em>.
+        /// Creating a new <c>XaeBuildManager</c> resets it to <c>false</c>.
+        /// Always call <c>BuildProject</c> and read <c>LastBuildSucceeded</c> on the
+        /// same instance — do not create a fresh instance between the two calls.
+        /// </remarks>
         public bool LastBuildSucceeded => _lastBuildSucceeded;
 
         /// <summary>
